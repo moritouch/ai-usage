@@ -59,13 +59,16 @@ struct SettingsView: View {
                     ForEach(model.allAgents) { agent in
                         AgentToggle(
                             agent: agent,
+                            defaultName: model.defaultName(for: agent.id),
+                            hasCustomName: model.hasCustomName(agent.id),
                             isVisible: !model.isHidden(agent.id),
                             language: language,
                             setVisible: { shouldShow in
                                 if shouldShow == model.isHidden(agent.id) {
                                     model.toggleHidden(agent.id)
                                 }
-                            }
+                            },
+                            rename: { model.rename(agent.id, to: $0) }
                         )
                         if agent.id == "codex", model.hasModelLimits {
                             VStack(alignment: .leading, spacing: 2) {
@@ -291,27 +294,78 @@ struct SettingsView: View {
 @MainActor
 private struct AgentToggle: View {
     let agent: AgentUsage
+    let defaultName: String
+    let hasCustomName: Bool
     let isVisible: Bool
     let language: AppLanguage
     let setVisible: @MainActor @Sendable (Bool) -> Void
+    let rename: @MainActor (String) -> Void
 
+    @State private var isEditing = false
+    @State private var draft = ""
+    @FocusState private var fieldFocused: Bool
+
+    /// 名前はトグルの外に置く。ラベルに入れるとクリックで表示が切り替わり、
+    /// ダブルクリックで名前を変えようとすると表示・非表示が2回入れ替わる。
     var body: some View {
-        Toggle(isOn: Binding(get: { isVisible }, set: setVisible)) {
-            HStack(spacing: 7) {
-                Circle()
-                    .fill(agent.accent)
-                    .frame(width: 7, height: 7)
-                VStack(alignment: .leading, spacing: 1) {
+        HStack(spacing: 7) {
+            Circle()
+                .fill(agent.accent)
+                .frame(width: 7, height: 7)
+            VStack(alignment: .leading, spacing: 1) {
+                if isEditing {
+                    TextField(
+                        L10n.text("settings.agentName", language: language),
+                        text: $draft,
+                        prompt: Text(defaultName)
+                    )
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .focused($fieldFocused)
+                    .onAppear { fieldFocused = true }
+                    .onSubmit(commit)
+                    .onExitCommand { isEditing = false }
+                    .onChange(of: fieldFocused) { _, focused in
+                        if !focused { commit() }
+                    }
+                } else {
                     Text(agent.name)
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .onTapGesture(count: 2, perform: beginEditing)
+                        .help(L10n.text("settings.agentName.help", language: language))
+                        .accessibilityAction(
+                            named: L10n.text("settings.agentName.rename", language: language),
+                            beginEditing
+                        )
                 }
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            Toggle(agent.name, isOn: Binding(get: { isVisible }, set: setVisible))
+                .labelsHidden()
+                .accessibilityLabel(agent.name)
+                .accessibilityValue(accessibilityValue)
+                .accessibilityHint(L10n.text("settings.visibility.hint", language: language))
+        }
+        .contextMenu {
+            Button(L10n.text("settings.agentName.rename", language: language), action: beginEditing)
+            if hasCustomName {
+                Button(L10n.text("settings.agentName.reset", language: language)) { rename("") }
             }
         }
-        .accessibilityLabel(agent.name)
-        .accessibilityValue(accessibilityValue)
-        .accessibilityHint(L10n.text("settings.visibility.hint", language: language))
+    }
+
+    private func beginEditing() {
+        draft = agent.name
+        isEditing = true
+    }
+
+    /// Enterでもフォーカスが外れても確定する。二重に呼ばれても1回だけ反映する。
+    private func commit() {
+        guard isEditing else { return }
+        isEditing = false
+        rename(draft)
     }
 
     private var accessibilityValue: String {

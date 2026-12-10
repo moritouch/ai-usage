@@ -26,8 +26,8 @@ extension AgentUsage {
     /// 各社の実際のブランドに合わせる。直感的に結びつくことを優先し、
     /// 見分けやすさのために存在しない色を割り当てることはしない。
     var accent: Color {
+        if isClaudeCode { return Color(red: 0.85, green: 0.47, blue: 0.28) }
         switch id {
-        case "claude-code": return Color(red: 0.85, green: 0.47, blue: 0.28)
         case "codex": return Color(red: 139 / 255, green: 124 / 255, blue: 246 / 255)
         // Grokと Grok Bot は同じxAIのブランドで、どちらもモノクロ。同じ色で扱う。
         case "grok", "grok-bot": return grokAccent

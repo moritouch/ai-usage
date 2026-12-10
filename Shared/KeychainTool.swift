@@ -30,6 +30,15 @@ enum KeychainTool {
         )
     }
 
+    /// 項目があるかだけを確かめる。`-w` を付けないので値は出力されず、
+    /// 属性の参照だけなら許可ダイアログも出ない。
+    static func existsInvocation(service: String, account: String) -> Invocation {
+        Invocation(
+            arguments: ["find-generic-password", "-a", account, "-s", service],
+            standardInput: nil
+        )
+    }
+
     /// 値は標準入力の対話モードで渡し、他プロセスから見える引数に載せない。
     ///
     /// 1行に収まらない場合だけ引数で渡す（Claude Codeも同じ）。引数が見えるのは
@@ -59,6 +68,11 @@ enum KeychainTool {
         let (status, output) = run(readInvocation(service: service, account: account))
         guard status == errSecSuccess else { return (status, nil) }
         return (status, decodePasswordOutput(output))
+    }
+
+    /// 項目の有無。属性の出力は読まずに捨てる。
+    static func exists(service: String, account: String) -> OSStatus {
+        run(existsInvocation(service: service, account: account)).status
     }
 
     static func write(_ data: Data, service: String, account: String) -> OSStatus {

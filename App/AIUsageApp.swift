@@ -131,9 +131,36 @@ final class UsageModel: ObservableObject {
     @Published private(set) var showsModelLimits: Bool =
         UserDefaults.standard.bool(forKey: "showsModelLimits")
 
-    /// 補助枠を出さない設定なら、表示前に落とす。
+    /// 利用者がカードに付けた名前（エージェントのid → 名前）。
+    @Published private(set) var customNames: [String: String] =
+        UserDefaults.standard.dictionary(forKey: "agentDisplayNames") as? [String: String] ?? [:]
+
+    /// 付けた名前を外したときの名前。入力欄の手がかりにも使う。
+    func defaultName(for id: String) -> String {
+        snapshot.agents.first { $0.id == id }?.name ?? id
+    }
+
+    func hasCustomName(_ id: String) -> Bool { customNames[id] != nil }
+
+    /// 空欄や元と同じ名前なら、付けた名前を外して元に戻す。
+    func rename(_ id: String, to proposed: String) {
+        var names = customNames
+        if let name = AgentDisplayName.sanitized(proposed), name != defaultName(for: id) {
+            names[id] = name
+        } else {
+            names.removeValue(forKey: id)
+        }
+        guard names != customNames else { return }
+        customNames = names
+        UserDefaults.standard.set(names, forKey: "agentDisplayNames")
+        syncOrderedAgents()
+        publishVisible()
+    }
+
+    /// 付けた名前を当て、補助枠を出さない設定なら表示前に落とす。
     /// メニューバー・一覧・ウィジェットが同じ判断を共有できるよう1か所にまとめる。
-    private func presented(_ agents: [AgentUsage]) -> [AgentUsage] {
+    private func presented(_ rawAgents: [AgentUsage]) -> [AgentUsage] {
+        let agents = rawAgents.applyingDisplayNames(customNames)
         guard !showsModelLimits else { return agents }
         return agents.map { agent in
             guard agent.windows.contains(where: \.isSupplementary) else { return agent }

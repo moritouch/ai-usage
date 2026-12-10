@@ -123,9 +123,13 @@ enum ClaudeWebUsageAPI {
         )
     }
 
+    /// session key経路は既定のアカウント専用なので、既定のログイン記録だけを見る。
     private static func localAccount() -> [String: Any]? {
-        let url = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".claude.json")
+        recordedAccount(at: ClaudeProfile.standard.accountFile)
+    }
+
+    /// ログイン記録（`.claude.json`）の `oauthAccount`。アカウントごとに置き場所が違う。
+    static func recordedAccount(at url: URL) -> [String: Any]? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
         guard let data = try? handle.read(upToCount: 4 * 1_024 * 1_024 + 1),

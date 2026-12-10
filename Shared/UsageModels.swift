@@ -118,6 +118,12 @@ struct AgentUsage: Codable, Hashable, Identifiable {
     var status: AgentStatus
     var note: String?         // 未取得時に何をすれば良いかの案内
 
+    /// Claude Codeのカードか。`CLAUDE_CONFIG_DIR` で分けたアカウントは
+    /// `claude-code-<フォルダのハッシュ>` になるが、色や案内は同じものを使う。
+    var isClaudeCode: Bool {
+        id == "claude-code" || id.hasPrefix("claude-code-")
+    }
+
     /// 代表値の候補。補助枠しか無い場合を除き、プラン枠だけを見る。
     var primaryWindows: [UsageWindow] {
         let planned = windows.filter { !$0.isSupplementary }
@@ -186,9 +192,10 @@ struct AgentUsage: Codable, Hashable, Identifiable {
     }
 
     private var expiredDataNote: String {
-        switch id {
-        case "claude-code":
+        if isClaudeCode {
             return "Claude usage data expired; sign in to Claude Code again, then check again"
+        }
+        switch id {
         case "codex":
             return "Codex usage data expired; complete a Codex response, then check again"
         case "grok":
@@ -198,6 +205,52 @@ struct AgentUsage: Codable, Hashable, Identifiable {
         }
     }
 
+}
+
+/// 利用者がカードに付けた名前。
+///
+/// 名前はウィジェットへ渡すスナップショットにも載る。制御文字や書式文字
+/// （文字の向きを変えるものなど）が混じると保存時の検査で丸ごと弾かれ、
+/// ウィジェットが更新されなくなるため、ここで落としてから使う。
+enum AgentDisplayName {
+    static let maximumLength = 40
+
+    /// 表示できる形に整える。何も残らなければnil（元の名前に戻す）。
+    static func sanitized(_ raw: String) -> String? {
+        let kept = raw.unicodeScalars.map { scalar -> Unicode.Scalar in
+            switch scalar.properties.generalCategory {
+            case .control, .lineSeparator, .paragraphSeparator:
+                return " "
+            default:
+                return scalar
+            }
+        }.filter { scalar in
+            switch scalar.properties.generalCategory {
+            case .format, .surrogate, .privateUse, .unassigned: return false
+            default: return true
+            }
+        }
+        let collapsed = String(String.UnicodeScalarView(kept))
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+        guard !collapsed.isEmpty else { return nil }
+        return String(collapsed.prefix(maximumLength))
+    }
+}
+
+extension Array where Element == AgentUsage {
+    /// 利用者が付けた名前に差し替える。保存値が壊れていれば元の名前のまま。
+    func applyingDisplayNames(_ names: [String: String]) -> [AgentUsage] {
+        guard !names.isEmpty else { return self }
+        return map { agent in
+            guard let raw = names[agent.id], let name = AgentDisplayName.sanitized(raw) else {
+                return agent
+            }
+            var copy = agent
+            copy.name = name
+            return copy
+        }
+    }
 }
 
 struct UsageSnapshot: Codable, Hashable {

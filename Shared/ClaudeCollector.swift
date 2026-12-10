@@ -7,13 +7,30 @@ import Foundation
 ///     現在値が取れるので、定期更新できるのはこちらだけ。
 ///  2. statusLine フックが書いた claude.json。ターミナル版でしか発火しないが、
 ///     通信も Keychain も使わない予備経路。
+///
+/// `CLAUDE_CONFIG_DIR` で分けたアカウントは、それぞれ別のカードにする。
+/// 予備経路（statusLine、claude.ai のsession key）は既定のアカウントのものなので、
+/// 追加のアカウントでは使わない。
 enum ClaudeCollector {
-    static func collect(force: Bool = false) async -> AgentUsage {
-        switch await ClaudeUsageAPI.shared.fetch(force: force) {
+    /// 既定のアカウントと、見つかった追加のアカウント。既定のカードは常に先頭に置く。
+    static func collectAll(force: Bool = false) async -> [AgentUsage] {
+        var agents = [await collect(profile: .standard, force: force)]
+        for profile in await ClaudeProfileDetector.shared.additionalProfiles(force: force) {
+            agents.append(await collect(profile: profile, force: force))
+        }
+        return agents
+    }
+
+    static func collect(profile: ClaudeProfile = .standard, force: Bool = false) async -> AgentUsage {
+        agent(for: profile, response: await ClaudeUsageAPI.instance(for: profile).fetch(force: force))
+    }
+
+    static func agent(for profile: ClaudeProfile, response: ClaudeUsageAPI.FetchResponse) -> AgentUsage {
+        switch response {
         case let .result(live):
-            return fromAPI(live)
+            return fromAPI(live, profile: profile)
         case let .unavailable(reason):
-            return fromStatusLine(apiFailure: reason)
+            return fallback(for: profile, apiFailure: reason)
         }
     }
 
@@ -73,7 +90,7 @@ enum ClaudeCollector {
     }
 
 
-    private static func fromAPI(_ result: ClaudeUsageAPI.FetchResult) -> AgentUsage {
+    private static func fromAPI(_ result: ClaudeUsageAPI.FetchResult, profile: ClaudeProfile) -> AgentUsage {
         let payload = result.payload
         // 枠が増減しても追えるよう、まとめて来る `limits` を優先する。
         // 固定キーだけを見ていると、5時間制限が外れた環境や、モデル別の週枠が
@@ -81,16 +98,29 @@ enum ClaudeCollector {
         var windows = windows(from: payload.limits ?? [])
         if windows.isEmpty { windows = legacyWindows(from: payload) }
 
-        guard !windows.isEmpty else { return fromStatusLine(apiFailure: .networkOrServer) }
+        guard !windows.isEmpty else { return fallback(for: profile, apiFailure: .networkOrServer) }
 
         return AgentUsage(
-            id: "claude-code", name: "Claude Code", plan: PlanLabel.normalize(result.plan),
+            id: profile.agentID, name: profile.agentName, plan: PlanLabel.normalize(result.plan),
             windows: windows, observedAt: result.observedAt,
             source: "usage API", status: result.isStale ? .stale : .ok,
             note: result.isStale
                 ? failureNote(result.failureReason)
                 : nil
         )
+    }
+
+    /// APIから読めなかったとき。statusLineの控えは既定のアカウントのものなので、
+    /// 追加のアカウントでは読まずに理由だけを出す。
+    private static func fallback(for profile: ClaudeProfile, apiFailure: ClaudeUsageAPI.FailureReason) -> AgentUsage {
+        guard profile.isStandard else {
+            return AgentUsage(
+                id: profile.agentID, name: profile.agentName, plan: nil, windows: [],
+                observedAt: nil, source: "usage API", status: .unavailable,
+                note: failureNote(apiFailure)
+            )
+        }
+        return fromStatusLine(apiFailure: apiFailure)
     }
 
     // MARK: - 2) statusLine の書き出し

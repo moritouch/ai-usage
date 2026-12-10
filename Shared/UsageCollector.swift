@@ -2,8 +2,8 @@ import Foundation
 
 enum UsageCollector {
     static func collectAll(order: [String] = [], force: Bool = false) async -> UsageSnapshot {
-        var agents = [
-            await ClaudeCollector.collect(force: force),
+        var agents = await ClaudeCollector.collectAll(force: force)
+        agents += [
             CodexCollector.collect(force: force),
             GrokCollector.collect(),
             await GrokBotCollector.collect(),

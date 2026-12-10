@@ -6,7 +6,34 @@ import Foundation
 /// ただし User-Agent が `claude-code/<version>` でないと厳しい 429 バケットに落ちるため、
 /// ヘッダを揃えたうえで最短 180 秒間隔に制限する。
 actor ClaudeUsageAPI {
-    static let shared = ClaudeUsageAPI()
+    static let shared = ClaudeUsageAPI(profile: .standard)
+
+    /// アカウントごとの窓口。間隔制御とキャッシュをアカウント間で混ぜない。
+    static func instance(for profile: ClaudeProfile) -> ClaudeUsageAPI {
+        profile.isStandard ? shared : registry.instance(for: profile)
+    }
+
+    private final class Registry: @unchecked Sendable {
+        private let lock = NSLock()
+        private var instances: [String: ClaudeUsageAPI] = [:]
+
+        func instance(for profile: ClaudeProfile) -> ClaudeUsageAPI {
+            lock.withLock {
+                if let existing = instances[profile.agentID] { return existing }
+                let created = ClaudeUsageAPI(profile: profile)
+                instances[profile.agentID] = created
+                return created
+            }
+        }
+    }
+
+    private static let registry = Registry()
+
+    let profile: ClaudeProfile
+
+    init(profile: ClaudeProfile) {
+        self.profile = profile
+    }
 
     struct Window: Decodable, Sendable {
         let utilization: Double?
@@ -146,8 +173,9 @@ actor ClaudeUsageAPI {
         }
 
         let id = UUID()
+        let deps = Dependencies.live(for: profile)
         let task = Task {
-            await Self.prepareCredentialAndPerform()
+            await Self.prepareCredentialAndPerform(using: deps)
         }
         inFlight = (id, task)
         return await completeAttempt(id: id, task: task)
@@ -252,17 +280,26 @@ actor ClaudeUsageAPI {
         var hasSignedInAccount: @Sendable () -> Bool
         var performUsage: @Sendable (ClaudeKeychain.OAuthCredential) async -> AttemptOutcome
 
-        static let live = Dependencies(
-            credentialState: { ClaudeKeychain.credentialState() },
-            refresh: { await ClaudeOAuthRefresher.refresh($0, force: $1) },
-            sessionKey: { await ClaudeUsageAPI.sessionKeyOutcome(reportingFailure: $0) },
-            hasSignedInAccount: { ClaudeKeychain.hasSignedInAccount() },
-            performUsage: { await ClaudeUsageAPI.performUsage(for: $0) }
-        )
+        /// 実際のKeychainと通信を使う手順。`profile` のアカウントの置き場所だけを見る。
+        ///
+        /// claude.ai のsession keyは既定のアカウント用の予備経路。別のアカウントのカードで
+        /// 使うと、既定のアカウントの使用率を別のアカウントの値として出してしまう。
+        static func live(for profile: ClaudeProfile) -> Dependencies {
+            Dependencies(
+                credentialState: { ClaudeKeychain.credentialState(profile: profile) },
+                refresh: { await ClaudeOAuthRefresher.refresh($0, force: $1, profile: profile) },
+                sessionKey: { reportingFailure in
+                    guard profile.isStandard else { return nil }
+                    return await ClaudeUsageAPI.sessionKeyOutcome(reportingFailure: reportingFailure)
+                },
+                hasSignedInAccount: { ClaudeKeychain.hasSignedInAccount(profile: profile) },
+                performUsage: { await ClaudeUsageAPI.performUsage(for: $0, profile: profile) }
+            )
+        }
     }
 
     static func prepareCredentialAndPerform(
-        using deps: Dependencies = .live
+        using deps: Dependencies
     ) async -> AttemptOutcome {
         let credential: ClaudeKeychain.OAuthCredential
         switch deps.credentialState() {
@@ -340,13 +377,15 @@ actor ClaudeUsageAPI {
 
     /// 資格情報で使用量を読む。プラン名はログイン記録とあわせて決める。
     private static func performUsage(
-        for credential: ClaudeKeychain.OAuthCredential
+        for credential: ClaudeKeychain.OAuthCredential,
+        profile: ClaudeProfile
     ) async -> AttemptOutcome {
         await perform(
             usageRequest(for: credential),
             plan: ClaudeWebUsageAPI.plan(
                 subscriptionType: credential.subscriptionType,
-                rateLimitTier: credential.rateLimitTier
+                rateLimitTier: credential.rateLimitTier,
+                recordedAccount: ClaudeWebUsageAPI.recordedAccount(at: profile.accountFile)
             )
         )
     }

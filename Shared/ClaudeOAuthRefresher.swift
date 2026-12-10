@@ -50,21 +50,24 @@ enum ClaudeOAuthRefresher {
     private static let defaultClientID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
     private static let maximumResponseBytes = 1 * 1_024 * 1_024
 
+    /// `profile` ごとに、そのアカウントのKeychain項目と設定フォルダのlockだけを使う。
+    /// 別のアカウントの項目へ書き戻すと、両方のClaude Codeがログアウトする。
     static func refresh(
         _ original: ClaudeKeychain.OAuthCredential,
-        force: Bool = false
+        force: Bool = false,
+        profile: ClaudeProfile = .standard
     ) async -> Outcome {
-        guard let lock = await ClaudeOAuthRefreshLock.acquire() else {
+        guard let lock = await ClaudeOAuthRefreshLock.acquire(directory: profile.configRoot) else {
             // 別のプロセス（ターミナル版など）が更新中。待つ間に新しいtokenが
             // 書き込まれていれば、それを採用する。
-            if case let .valid(current) = ClaudeKeychain.credentialState(),
+            if case let .valid(current) = ClaudeKeychain.credentialState(profile: profile),
                current.accessToken != original.accessToken {
                 return .credential(current)
             }
             return .temporarilyUnavailable
         }
 
-        let outcome = await refreshWhileLocked(original, force: force, lock: lock)
+        let outcome = await refreshWhileLocked(original, force: force, lock: lock, profile: profile)
         await lock.release()
         return outcome
     }
@@ -72,13 +75,14 @@ enum ClaudeOAuthRefresher {
     private static func refreshWhileLocked(
         _ original: ClaudeKeychain.OAuthCredential,
         force: Bool,
-        lock: ClaudeOAuthRefreshLock
+        lock: ClaudeOAuthRefreshLock,
+        profile: ClaudeProfile
     ) async -> Outcome {
         guard lock.isValid else { return .temporarilyUnavailable }
 
         // Claude Codeが先に更新していた場合は、その兄弟書込みを採用する。
         let current: ClaudeKeychain.OAuthCredential
-        switch ClaudeKeychain.credentialState() {
+        switch ClaudeKeychain.credentialState(profile: profile) {
         case let .valid(credential):
             if shouldReuseCurrentAccessToken(
                 credential.accessToken,
@@ -97,7 +101,7 @@ enum ClaudeOAuthRefresher {
 
         guard lock.isValid,
               let refreshToken = current.refreshToken,
-              ClaudeKeychain.prepareForRefresh(current)
+              ClaudeKeychain.prepareForRefresh(current, profile: profile)
         else { return .keychainUnavailable }
 
         let storedScopes = validatedScopes(current.scopes) ?? []
@@ -145,10 +149,13 @@ enum ClaudeOAuthRefresher {
                 accessToken: payload.access_token,
                 refreshToken: rotatedRefreshToken,
                 expiresAt: expiresAt,
-                scopes: responseScopes
+                scopes: responseScopes,
+                profile: profile
             ) {
             case .saved:
-                if case let .valid(credential) = ClaudeKeychain.credentialState(refreshSkew: 0) {
+                if case let .valid(credential) = ClaudeKeychain.credentialState(
+                    profile: profile, refreshSkew: 0
+                ) {
                     return .credential(credential)
                 }
                 return .keychainUnavailable

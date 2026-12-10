@@ -31,7 +31,7 @@ AI Usage is distributed outside the Mac App Store. Apple notarization verifies t
 - **Menu bar status** — See the most constrained usage window at a glance, then open the popover for all available windows and reset times.
 - **Desktop widgets** — The small widget shows one agent. The medium widget fits four quota rows; an agent with more than one window uses more than one row, so roughly three agents fit. The large widget shows up to five agents, with the remaining share and time to reset under each bar. Card order decides which agents appear, and Edit Widget lets you pick them yourself, up to the number each size can show.
 - **Freshness guidance** — A `Stale` badge explains when a displayed value cannot be confirmed as current and links to tool-specific recovery steps.
-- **Customizable display** — Show or hide agents, drag cards to reorder them, and optionally show the app in the Dock.
+- **Customizable display** — Show or hide agents, drag cards to reorder them, rename cards, and optionally show the app in the Dock.
 - **Japanese and English** — The app and widgets share the selected language.
 - **Built-in updates** — Enable automatic checks or check manually from Settings.
 
@@ -52,6 +52,8 @@ AI Usage uses the data source currently exposed by each tool; there is no common
 Available windows and labels depend on the tool and plan. For Codex, AI Usage runs the official client's `codex app-server` and asks it for the same values `/status` shows; it looks for `codex` where command line tools are usually installed and inside `ChatGPT.app`, so either the CLI or the official app is enough. Nothing is written to `~/.codex` and no model runs. Without that client it falls back to the session log, which only terminal Codex updates. Grok remains a passive local source: its values change only after Grok writes a newer log entry.
 
 Grok Bot and Cursor keep no usage on this Mac, so both are read from the account they share; signing in once covers them. Grok Bot's allowance is separate from terminal Grok's. These routes and the claude.ai fallback rely on endpoints their vendors do not publish, and can stop working when those change. Where terminal Claude Code is available, signing in there stays the better route.
+
+If you keep several Claude Code accounts apart with `CLAUDE_CONFIG_DIR`, AI Usage finds each folder in your home directory whose name starts with `.claude` (for example `~/.claude-work`) and that terminal Claude Code has signed in with, and shows it as its own card, such as "Claude Code · work". Each folder keeps its own Keychain item (`Claude Code-credentials-<hash>`), sign-in record, and refresh lock, and AI Usage never mixes them. To add one, run `CLAUDE_CONFIG_DIR=~/.claude-work claude` in Terminal and sign in once. To rename any card, double-click its name in the agent list in Settings. Folders used only by the desktop app hold no credentials and are not shown.
 
 Gemini CLI is not currently supported because the required allowance data is not available in the local sources inspected by this project.
 
@@ -76,7 +78,7 @@ For usage collection:
 
 - **Grok stays local.** AI Usage reads the relevant billing entries from its local JSONL file. It does not upload those logs.
 - **Codex is asked through its own client.** AI Usage starts `codex app-server` and reads the reply; the request to OpenAI is made by that client with the credentials it already holds. AI Usage sends nothing itself, reads no Codex credentials, and writes nothing to `~/.codex`. If the client is missing, it reads the local session log instead.
-- **Claude Code uses external HTTPS requests.** AI Usage reads the `Claude Code-credentials` Keychain item through `/usr/bin/security`, as Claude Code does, and sends its access token only to `https://api.anthropic.com/api/oauth/usage` to request usage data.
+- **Claude Code uses external HTTPS requests.** AI Usage reads the `Claude Code-credentials` Keychain item—and, for accounts kept apart with `CLAUDE_CONFIG_DIR`, their `Claude Code-credentials-<hash>` items—through `/usr/bin/security`, as Claude Code does, and sends its access token only to `https://api.anthropic.com/api/oauth/usage` to request usage data.
 - **Claude credentials can be refreshed.** Shortly before the access token expires—or once after an unauthorized response—AI Usage can send the refresh token to `https://platform.claude.com/v1/oauth/token`. It writes refreshed credentials back to the same Keychain item, again through `/usr/bin/security`, only when the stored credentials have not changed since it read them, and under the same refresh lock Claude Code uses, so it renews them as another Claude Code process would.
 - **Tokens are not copied into app data.** Access and refresh tokens are not written to AI Usage snapshots, settings, or application logs.
 
