@@ -38,9 +38,9 @@ final class ClaudeProfileTests: XCTestCase {
             home: home,
             entries: [".claude.json", ".claude", "Documents", ".claude-worktrees", ".claude-work", ".claude-desktop"],
             isDirectory: { directories.contains($0.lastPathComponent) },
-            itemExists: { service in
+            presence: { service in
                 asked.append(service)
-                return existing.contains(service)
+                return existing.contains(service) ? .present : .absent
             }
         )
 
@@ -48,6 +48,31 @@ final class ClaudeProfileTests: XCTestCase {
         XCTAssertEqual(profiles.first?.configDirectory, "/Users/example/.claude-work/")
         XCTAssertEqual(profiles.first?.label, "work")
         XCTAssertFalse(asked.contains("Claude Code-credentials-402b469b"))
+    }
+
+    /// Keychainがロック中などで有無を確かめられないときに、見つけていたアカウントを消さない。
+    /// 消すとカードもウィジェットの枠も消え、最後の値をStaleとして残すこともできない。
+    func testUncertainKeychainAnswerKeepsThePreviouslyFoundAccount() {
+        let previous = [ClaudeProfile.configured(directory: "/Users/example/.claude-work", label: "work")]
+
+        let kept = ClaudeProfile.detect(
+            home: home,
+            entries: [".claude-work"],
+            isDirectory: { _ in true },
+            presence: { _ in .unknown },
+            previous: previous
+        )
+        XCTAssertEqual(kept.map(\.agentID), ["claude-code-dd1118a7"])
+
+        // 「項目が無い」とはっきり答えたときは、ログアウトしたものとして外す。
+        let removed = ClaudeProfile.detect(
+            home: home,
+            entries: [".claude-work"],
+            isDirectory: { _ in true },
+            presence: { _ in .absent },
+            previous: previous
+        )
+        XCTAssertTrue(removed.isEmpty)
     }
 
     func testLabelComesFromTheFolderName() {

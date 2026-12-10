@@ -85,16 +85,28 @@ struct ClaudeProfile: Sendable, Hashable {
     /// 見つけるアカウントの上限。スナップショットとウィジェットの枠に収める。
     static let maximumAdditionalProfiles = 8
 
+    /// Keychain項目の有無。確かめられなかった場合（Keychainがロック中、`security` の
+    /// 時間切れなど）は `unknown` とし、無いとは扱わない。
+    enum ItemPresence: Sendable {
+        case present
+        case absent
+        case unknown
+    }
+
     /// ホーム直下の `.claude*` フォルダのうち、Claude Codeが認証情報を保存しているもの。
     ///
     /// フォルダ名だけでは選ばない。`.claude-worktrees` のような別用途のフォルダや、
     /// デスクトップ版アプリが使う設定フォルダには、このKeychain項目が無い。
     /// 項目の有無だけを確かめ、中身（トークン）はここでは読まない。
+    ///
+    /// 有無を確かめられなかったフォルダは、前回見つけていればそのまま残す。
+    /// 一時的な失敗でカードごと消すと、最後の値をStaleとして残すこともできなくなる。
     static func detect(
         home: URL,
         entries: [String],
         isDirectory: (URL) -> Bool,
-        itemExists: (_ service: String) -> Bool
+        presence: (_ service: String) -> ItemPresence,
+        previous: [ClaudeProfile] = []
     ) -> [ClaudeProfile] {
         var found: [ClaudeProfile] = []
         for name in entries.sorted() {
@@ -106,13 +118,21 @@ struct ClaudeProfile: Sendable, Hashable {
 
             // 末尾の `/` の有無でハッシュが変わる。書き方の両方を確かめる。
             let path = url.path
+            var uncertain = false
+            var match: ClaudeProfile?
             for candidate in [path, path + "/"] {
                 let profile = configured(directory: candidate, label: label)
-                if itemExists(profile.keychainService) {
-                    found.append(profile)
-                    break
+                switch presence(profile.keychainService) {
+                case .present: match = profile
+                case .unknown: uncertain = true
+                case .absent: break
                 }
+                if match != nil { break }
             }
+            if match == nil, uncertain {
+                match = previous.first { $0.configRoot.path == url.path }
+            }
+            if let match { found.append(match) }
         }
         return found
     }
@@ -144,7 +164,8 @@ actor ClaudeProfileDetector {
                 return manager.fileExists(atPath: url.path, isDirectory: &isDirectory)
                     && isDirectory.boolValue
             },
-            itemExists: { ClaudeKeychain.itemExists(service: $0) }
+            presence: { ClaudeKeychain.itemPresence(service: $0) },
+            previous: cached?.profiles ?? []
         )
         cached = (profiles, now)
         return profiles

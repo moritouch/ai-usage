@@ -297,8 +297,13 @@ enum ClaudeKeychain {
     static let service = ClaudeProfile.baseService
 
     /// 項目があるかだけを確かめる。値は読まない。
-    static func itemExists(service: String) -> Bool {
-        KeychainTool.exists(service: service, account: NSUserName()) == errSecSuccess
+    /// 「項目が無い」と答えたときだけ `absent` にし、それ以外の失敗は `unknown` にする。
+    static func itemPresence(service: String) -> ClaudeProfile.ItemPresence {
+        switch KeychainTool.exists(service: service, account: NSUserName()) {
+        case errSecSuccess: return .present
+        case errSecItemNotFound: return .absent
+        default: return .unknown
+        }
     }
 
     private static func readRawItem(_ profile: ClaudeProfile) -> (OSStatus, KeychainItem?) {

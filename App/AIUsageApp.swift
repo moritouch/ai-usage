@@ -458,12 +458,7 @@ final class UsageModel: ObservableObject {
     }
 
     private func reordered(_ agents: [AgentUsage], by ids: [String]) -> [AgentUsage] {
-        guard !ids.isEmpty else { return agents }
-        return agents.enumerated().sorted { lhs, rhs in
-            let l = ids.firstIndex(of: lhs.element.id) ?? (ids.count + lhs.offset)
-            let r = ids.firstIndex(of: rhs.element.id) ?? (ids.count + rhs.offset)
-            return l < r
-        }.map(\.element)
+        agents.ordered(by: ids)
     }
 
     /// 収集結果を表示用の配列へ写す。ドラッグ中は触らない。

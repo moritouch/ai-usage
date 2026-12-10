@@ -233,12 +233,33 @@ enum AgentDisplayName {
         let collapsed = String(String.UnicodeScalarView(kept))
             .split(whereSeparator: \.isWhitespace)
             .joined(separator: " ")
-        guard !collapsed.isEmpty else { return nil }
-        return String(collapsed.prefix(maximumLength))
+        // 切り詰めた位置が空白の直後だと、末尾に空白が残る。
+        let shortened = String(collapsed.prefix(maximumLength))
+            .trimmingCharacters(in: .whitespaces)
+        return shortened.isEmpty ? nil : shortened
     }
 }
 
 extension Array where Element == AgentUsage {
+    /// 利用者が並べ替えた順に整える。保存した順に無いものは、元の順のまま後ろに置く。
+    ///
+    /// 後から見つかったClaude Codeのアカウントだけは、保存した順の中で最後の
+    /// Claude Codeの直後に置く。末尾に回すと、同じClaude Codeのカードが離れてしまう。
+    func ordered(by ids: [String]) -> [AgentUsage] {
+        guard !ids.isEmpty else { return self }
+        let lastClaude = ids.lastIndex { $0 == "claude-code" || $0.hasPrefix("claude-code-") }
+        func key(_ offset: Int, _ agent: AgentUsage) -> Double {
+            if let index = ids.firstIndex(of: agent.id) { return Double(index) }
+            if agent.isClaudeCode, let lastClaude {
+                return Double(lastClaude) + 0.5 + Double(offset) / 1_000
+            }
+            return Double(ids.count + offset)
+        }
+        return enumerated()
+            .sorted { key($0.offset, $0.element) < key($1.offset, $1.element) }
+            .map(\.element)
+    }
+
     /// 利用者が付けた名前に差し替える。保存値が壊れていれば元の名前のまま。
     func applyingDisplayNames(_ names: [String: String]) -> [AgentUsage] {
         guard !names.isEmpty else { return self }

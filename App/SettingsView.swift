@@ -328,25 +328,29 @@ private struct AgentToggle: View {
                     .onChange(of: fieldFocused) { _, focused in
                         if !focused { commit() }
                     }
+                    // Enterを押す前に設定ウィンドウを閉じても、入力を捨てない。
+                    .onDisappear(perform: commit)
                 } else {
                     Text(agent.name)
                         .onTapGesture(count: 2, perform: beginEditing)
                         .help(L10n.text("settings.agentName.help", language: language))
-                        .accessibilityAction(
-                            named: L10n.text("settings.agentName.rename", language: language),
-                            beginEditing
-                        )
                 }
                 Text(subtitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            // 名前と状態はトグルの読み上げに含めているので、編集中以外は重ねて読ませない。
+            .accessibilityHidden(!isEditing)
             Spacer(minLength: 8)
             Toggle(agent.name, isOn: Binding(get: { isVisible }, set: setVisible))
                 .labelsHidden()
                 .accessibilityLabel(agent.name)
                 .accessibilityValue(accessibilityValue)
                 .accessibilityHint(L10n.text("settings.visibility.hint", language: language))
+                .accessibilityAction(
+                    named: L10n.text("settings.agentName.rename", language: language),
+                    beginEditing
+                )
         }
         .contextMenu {
             Button(L10n.text("settings.agentName.rename", language: language), action: beginEditing)
