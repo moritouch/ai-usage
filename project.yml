@@ -122,6 +122,7 @@ targets:
       - Shared/CodexAppServer.swift
       - Shared/CLILocator.swift
       - Shared/ClaudeKeychain.swift
+      - Shared/ClaudeProfile.swift
       - Shared/KeychainTool.swift
       - App/StaleWidgetExtension.swift
       - Shared/ClaudeSessionKey.swift

@@ -75,13 +75,11 @@ enum ClaudeKeychain {
         return oauth is [String: Any] ? .usable : .malformed
     }
 
-    /// `~/.claude.json` に `oauthAccount` があれば、どこかでClaudeへログイン済み。
+    /// ログイン記録（既定は `~/.claude.json`）に `oauthAccount` があれば、どこかでClaudeへログイン済み。
     /// CLIトークンが無い理由が「未ログイン」なのか「CLIを一度も使っていない」なのかを
     /// 切り分けて、案内先をターミナルログインに寄せるために使う。
-    static func hasSignedInAccount() -> Bool {
-        let url = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".claude.json")
-        guard let data = readBoundedFile(at: url, maximumBytes: accountFileMaximumBytes),
+    static func hasSignedInAccount(profile: ClaudeProfile = .standard) -> Bool {
+        guard let data = readBoundedFile(at: profile.accountFile, maximumBytes: accountFileMaximumBytes),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else { return false }
         return root["oauthAccount"] is [String: Any]
@@ -110,9 +108,10 @@ enum ClaudeKeychain {
     /// Keychainの読取失敗と、更新可能な期限切れを区別する。
     /// Claude Codeと同様に期限の5分前からrefresh対象にする。
     static func credentialState(
+        profile: ClaudeProfile = .standard,
         now: Date = Date(), refreshSkew: TimeInterval = 5 * 60
     ) -> CredentialState {
-        let (status, item) = readRawItem()
+        let (status, item) = readRawItem(profile)
         guard status == errSecSuccess, let item else {
             switch status {
             case errSecItemNotFound:
@@ -145,13 +144,15 @@ enum ClaudeKeychain {
 
     /// refresh tokenを回転させる前に、同じKeychain itemへ安全に書き戻せることを確認する。
     /// 同じdataを書くだけなので、失敗時はOAuth refreshを開始しない。
-    static func prepareForRefresh(_ expected: OAuthCredential) -> Bool {
-        let (status, item) = readRawItem()
+    static func prepareForRefresh(
+        _ expected: OAuthCredential, profile: ClaudeProfile = .standard
+    ) -> Bool {
+        let (status, item) = readRawItem(profile)
         guard status == errSecSuccess, let item,
               rawCredentialMatches(item.data, expected: expected)
         else { return false }
 
-        return writeRawItem(item.data) == errSecSuccess
+        return writeRawItem(item.data, profile: profile) == errSecSuccess
     }
 
     /// Claude Codeのrefresh tokenは回転するため、access/refresh両方が読取時と一致する場合だけ
@@ -161,10 +162,11 @@ enum ClaudeKeychain {
         accessToken: String,
         refreshToken: String,
         expiresAt: Date,
-        scopes: [String]? = nil
+        scopes: [String]? = nil,
+        profile: ClaudeProfile = .standard
     ) -> SaveResult {
         for attempt in 0..<3 {
-            let (status, item) = readRawItem()
+            let (status, item) = readRawItem(profile)
             guard status == errSecSuccess else {
                 if attempt < 2, shouldRetryReadFailure(status) {
                     Thread.sleep(forTimeInterval: 0.05)
@@ -175,7 +177,7 @@ enum ClaudeKeychain {
             guard let item else { return .failed }
 
             guard rawCredentialMatches(item.data, expected: expected) else {
-                return .changed(credentialState())
+                return .changed(credentialState(profile: profile))
             }
             guard let updated = updatedCredentialData(
                 item.data,
@@ -187,7 +189,7 @@ enum ClaudeKeychain {
                 scopes: scopes
             ) else { return .failed }
 
-            let updateStatus = writeRawItem(updated)
+            let updateStatus = writeRawItem(updated, profile: profile)
             if updateStatus == errSecSuccess { return .saved }
             if [errSecAuthFailed, errSecInteractionNotAllowed, errSecUserCanceled]
                 .contains(updateStatus) {
@@ -291,18 +293,29 @@ enum ClaudeKeychain {
         )
     }
 
-    static let service = "Claude Code-credentials"
+    /// 既定のアカウントの項目名。`CLAUDE_CONFIG_DIR` で分けたアカウントは `ClaudeProfile` が持つ。
+    static let service = ClaudeProfile.baseService
 
-    private static func readRawItem() -> (OSStatus, KeychainItem?) {
-        let (status, data) = KeychainTool.read(service: service, account: NSUserName())
+    /// 項目があるかだけを確かめる。値は読まない。
+    /// 「項目が無い」と答えたときだけ `absent` にし、それ以外の失敗は `unknown` にする。
+    static func itemPresence(service: String) -> ClaudeProfile.ItemPresence {
+        switch KeychainTool.exists(service: service, account: NSUserName()) {
+        case errSecSuccess: return .present
+        case errSecItemNotFound: return .absent
+        default: return .unknown
+        }
+    }
+
+    private static func readRawItem(_ profile: ClaudeProfile) -> (OSStatus, KeychainItem?) {
+        let (status, data) = KeychainTool.read(service: profile.keychainService, account: NSUserName())
         guard status == errSecSuccess, let data else { return (status, nil) }
         return (status, KeychainItem(data: data))
     }
 
     /// Claude Codeと同じ `add-generic-password -U` で上書きする。
     /// serviceとmacOS usernameで項目を1件に固定するのもClaude Codeと同じ。
-    private static func writeRawItem(_ data: Data) -> OSStatus {
-        KeychainTool.write(data, service: service, account: NSUserName())
+    private static func writeRawItem(_ data: Data, profile: ClaudeProfile) -> OSStatus {
+        KeychainTool.write(data, service: profile.keychainService, account: NSUserName())
     }
 
     /// User-Agent 用。`claude-code/<version>` でないと厳しい 429 バケットに落ちるため、

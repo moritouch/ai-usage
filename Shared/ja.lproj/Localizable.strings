@@ -52,7 +52,11 @@
 
 "settings.title" = "AI Usage 設定";
 "settings.agents" = "エージェント";
-"settings.agents.detail" = "チェックを外したエージェントは、メニューバー、一覧、ウィジェットで非表示になります。";
+"settings.agents.detail" = "チェックを外したエージェントは、メニューバー、一覧、ウィジェットで非表示になります。名前をダブルクリックすると、表示名を変更できます。";
+"settings.agentName" = "表示名";
+"settings.agentName.help" = "ダブルクリックで名前を変更";
+"settings.agentName.rename" = "名前を変更";
+"settings.agentName.reset" = "元の名前に戻す";
 "settings.checkingAgents" = "エージェントを確認中…";
 "settings.noAgents" = "エージェント情報はまだありません。";
 "settings.notSupported" = "未対応";
@@ -116,7 +120,7 @@
 "help.checkedExplanation" = "「最終確認」はAI Usageが取得を試みた時刻です。直近でも新しい有効な値を取得できなければ、Staleのままです。";
 "help.steps" = "試すこと";
 "help.claude.title" = "Claude Code";
-"help.claude.body" = "使用量はターミナル版Claude CodeがKeychainへ保存した認証情報から取得します。デスクトップ版アプリだけを使っている場合はこの認証情報が作られないため、ターミナルで`claude`を一度実行してログインしてください。読み取りはClaude Code自身と同じ/usr/bin/securityを通すため、通常はKeychainの確認ダイアログが出ません。security名義の確認が出て拒否した場合は、再確認を押すまで自動では聞き直しません。認証期限が切れたら、AI UsageがClaude Codeと同じ方法で自動更新するため、ターミナル版を使い続ける必要はありません。更新を拒否された場合は、Claude Codeへログインし直してください。あわせてネット接続を確認します。statusLine経由の場合は、ターミナル版Claude Codeで通常の応答を完了します。レート制限中は時間を置いてください。";
+"help.claude.body" = "使用量はターミナル版Claude CodeがKeychainへ保存した認証情報から取得します。デスクトップ版アプリだけを使っている場合はこの認証情報が作られないため、ターミナルで`claude`を一度実行してログインしてください。読み取りはClaude Code自身と同じ/usr/bin/securityを通すため、通常はKeychainの確認ダイアログが出ません。security名義の確認が出て拒否した場合は、再確認を押すまで自動では聞き直しません。認証期限が切れたら、AI UsageがClaude Codeと同じ方法で自動更新するため、ターミナル版を使い続ける必要はありません。更新を拒否された場合は、Claude Codeへログインし直してください。あわせてネット接続を確認します。statusLine経由の場合は、ターミナル版Claude Codeで通常の応答を完了します。レート制限中は時間を置いてください。`CLAUDE_CONFIG_DIR`でアカウントを分けている場合は、ホーム直下の`.claude`で始まるフォルダ（例：`~/.claude-work`）を指定してターミナル版でログインすると、フォルダごとに別のカードで表示します。ログインは`CLAUDE_CONFIG_DIR=~/.claude-work claude`のように実行します。デスクトップ版アプリが使うフォルダには認証情報が保存されないため、対象になりません。";
 "help.codex.title" = "Codex";
 "help.codex.body" = "使用量はCodex公式クライアントから取得します。AI Usageがcodex app-serverを起動し、/statusと同じ値を読み取ります。モデルは動かず、~/.codexへの書き込みもありません。codexはコマンドラインツールの一般的な配置先とChatGPT.appの中から探すため、CLIか公式アプリのどちらか一方があれば取得できます。どちらも無い場合はローカルのsession logを読みますが、これはターミナル版Codexを使ったときしか更新されません。その場合はCodexで通常の応答を完了してから再確認してください。再確認だけではsession logは更新されません。";
 "help.grok.title" = "Grok";

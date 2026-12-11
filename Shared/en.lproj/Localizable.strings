@@ -52,7 +52,11 @@
 
 "settings.title" = "AI Usage Settings";
 "settings.agents" = "Agents";
-"settings.agents.detail" = "Unchecked agents are hidden from the menu bar, the list, and the widget.";
+"settings.agents.detail" = "Unchecked agents are hidden from the menu bar, the list, and the widget. Double-click a name to rename it.";
+"settings.agentName" = "Display name";
+"settings.agentName.help" = "Double-click to rename";
+"settings.agentName.rename" = "Rename";
+"settings.agentName.reset" = "Restore Original Name";
 "settings.checkingAgents" = "Checking agents…";
 "settings.noAgents" = "No agent information is available yet.";
 "settings.notSupported" = "Not supported";
@@ -116,7 +120,7 @@
 "help.checkedExplanation" = "“Last checked” is when AI Usage attempted a refresh. A recent check can remain stale if no new valid values were obtained.";
 "help.steps" = "What to try";
 "help.claude.title" = "Claude Code";
-"help.claude.body" = "Usage comes from the credentials terminal Claude Code stores in the Keychain. The desktop app alone never writes them, so run claude in Terminal and sign in once. AI Usage reads them through /usr/bin/security, the same tool Claude Code uses, so there is normally no Keychain prompt. If a prompt naming security appears and you decline it, AI Usage waits until you choose Check Again before asking again. When they expire, AI Usage renews them itself the same way Claude Code does, so you do not need to keep using the terminal CLI. If the renewal is refused, sign in to Claude Code again. Also check your network. For the statusLine source, complete a normal response in terminal Claude Code. Wait if rate-limited.";
+"help.claude.body" = "Usage comes from the credentials terminal Claude Code stores in the Keychain. The desktop app alone never writes them, so run claude in Terminal and sign in once. AI Usage reads them through /usr/bin/security, the same tool Claude Code uses, so there is normally no Keychain prompt. If a prompt naming security appears and you decline it, AI Usage waits until you choose Check Again before asking again. When they expire, AI Usage renews them itself the same way Claude Code does, so you do not need to keep using the terminal CLI. If the renewal is refused, sign in to Claude Code again. Also check your network. For the statusLine source, complete a normal response in terminal Claude Code. Wait if rate-limited. If you separate accounts with CLAUDE_CONFIG_DIR, sign in with terminal Claude Code using a folder in your home directory whose name starts with .claude (for example, run CLAUDE_CONFIG_DIR=~/.claude-work claude), and each folder gets its own card. Folders used only by the desktop app hold no credentials, so they are not included.";
 "help.codex.title" = "Codex";
 "help.codex.body" = "Usage comes from the official Codex client. AI Usage runs codex app-server and reads the same values /status shows, without running a model or writing anything to ~/.codex. It looks for codex where command line tools are usually installed and inside ChatGPT.app, so installing either the CLI or the official app is enough. Without one of them it falls back to the local session log, which only terminal Codex updates: complete a normal Codex response, then check again. Checking again does not update that log by itself.";
 "help.grok.title" = "Grok";
