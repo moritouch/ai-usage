@@ -227,15 +227,44 @@ final class ClaudeAccountCardsTests: XCTestCase {
         )
         XCTAssertEqual(merged.cards.map(\.agentID), ["claude-code"])
         let hidden = ClaudeCard.grouping(
-            standard: personal, additional: login, registered: merged.registered,
+            standard: personal, additional: login, registered: merged.registered, merged: merged.merged,
             preferences: ClaudeCard.Preferences(hidden: ["claude-code"])
         )
         XCTAssertEqual(hidden.cards.map(\.agentID), ["claude-code"])
 
         let splitAgain = ClaudeCard.grouping(
-            standard: team, additional: login, registered: hidden.registered
+            standard: team, additional: login, registered: hidden.registered, merged: hidden.merged
         )
         XCTAssertEqual(splitAgain.cards.map(\.agentID), ["claude-code", work.agentID])
+    }
+
+    /// まとめている間に、元のフォルダへ別のアカウントでログインし直しても、
+    /// 前のアカウントに付けた名前や非表示を引き継がない。
+    func testMergedAccountKeepsItsCardIDReserved() {
+        let personal = ClaudeLogin(profile: .standard, accountKey: "personal")
+        let merged = ClaudeCard.grouping(
+            standard: personal, additional: [ClaudeLogin(profile: work, accountKey: "personal")],
+            registered: ["personal": work.agentID]
+        )
+        let after = ClaudeCard.grouping(
+            standard: personal, additional: [ClaudeLogin(profile: work, accountKey: "client")],
+            registered: merged.registered, merged: merged.merged
+        )
+        XCTAssertEqual(after.cards.count, 2)
+        XCTAssertNotEqual(after.cards[1].agentID, work.agentID)
+    }
+
+    /// まとめたことは再起動しても覚えている。
+    func testMergedAccountStaysMergedAfterRestart() async {
+        let machine = Machine()
+        machine.memory.cardIDs = ["personal": work.agentID]
+        machine.states = [
+            "claude-code": .signedIn(accountKey: "personal"), work.agentID: .signedIn(accountKey: "personal"),
+        ]
+        _ = await machine.detector(folders: [".claude-work"]).cards()
+        machine.preferences.hidden = ["claude-code"]
+        let restarted = await machine.detector(folders: [".claude-work"]).cards()
+        XCTAssertEqual(restarted.map(\.agentID), ["claude-code"])
     }
 
     // MARK: - 検出の持ち越し

@@ -45,15 +45,20 @@ struct ClaudeCard: Sendable, Equatable {
     ///
     /// カードのidはアカウントに結び付けて `registered` に覚える。フォルダを替えて
     /// ログインし直しても、付けた名前・並び順・非表示・ウィジェットの選択が同じカードに残り、
-    /// 別のアカウントに移ることもない。既定のカードにまとめたアカウントは、既定のidで覚える。
+    /// 別のアカウントに移ることもない。既定のカードにまとめている間も、元のidを空けない。
+    ///
+    /// `merged` は既定のカードにまとめているアカウント。
     static func grouping(
         standard: ClaudeLogin,
         additional: [ClaudeLogin],
         registered previous: [String: String],
+        merged previouslyMerged: String? = nil,
         preferences: Preferences = Preferences()
-    ) -> (cards: [ClaudeCard], registered: [String: String]) {
+    ) -> (cards: [ClaudeCard], registered: [String: String], merged: String?) {
         let standardID = standard.profile.agentID
         var registered = previous
+        // まとめる相手が一時的に見えないだけなら、まとめたことを忘れない。
+        var merged = previouslyMerged == standard.accountKey ? previouslyMerged : nil
         var groups: [(key: String?, logins: [ClaudeLogin])] = []
         for login in additional {
             if let key = login.accountKey, let index = groups.firstIndex(where: { $0.key == key }) {
@@ -75,18 +80,17 @@ struct ClaudeCard: Sendable, Equatable {
             // 既定のカードを隠して追加のカードで見ている人の分をまとめると、アカウントごと見えなくなる。
             // まとめたあとに既定のカードを隠したのなら、別のカードで出し直さない。
             let ownID = registered[key] ?? unusedFolderID(groups[index].logins)
-            let isShownSeparately = preferences.hidden.contains(standardID)
+            let isShownSeparately = merged != key && preferences.hidden.contains(standardID)
                 && ownID.map { !preferences.hidden.contains($0) } ?? false
             if !isShownSeparately {
                 standardLogins += groups.remove(at: index).logins
-                registered[key] = standardID
+                merged = key
             }
         }
 
         // 誰のものか分かるカードのidを先に決め、分からないものに横取りさせない。
         for group in groups {
-            guard let key = group.key, registered[key] == nil || registered[key] == standardID
-            else { continue }
+            guard let key = group.key, registered[key] == nil else { continue }
             registered[key] = unusedFolderID(group.logins)
                 ?? ClaudeProfile.additionalAgentIDPrefix + ClaudeProfile.directoryHash(key)
         }
@@ -114,7 +118,7 @@ struct ClaudeCard: Sendable, Equatable {
             name: standard.profile.agentName,
             logins: standardLogins
         )
-        return ([standardCard] + cards, registered)
+        return ([standardCard] + cards, registered, merged)
     }
 }
 
@@ -127,6 +131,8 @@ actor ClaudeAccountDetector {
         var cardIDs: [String: String] = [:]
         /// 既定のアカウント。起動直後に読めなくても、同じアカウントのカードを増やさないために使う。
         var standardAccount: String?
+        /// 既定のカードにまとめているアカウント。まとめたカードを隠しても、別のカードで出し直さない。
+        var mergedAccount: String?
     }
 
     /// 端末に触れる部分。テストでは差し替える。
@@ -145,6 +151,7 @@ actor ClaudeAccountDetector {
             let home = FileManager.default.homeDirectoryForCurrentUser
             let cardsKey = "claudeAccountCards"
             let standardKey = "claudeStandardAccount"
+            let mergedKey = "claudeMergedAccount"
             return Environment(
                 home: home,
                 entries: { (try? FileManager.default.contentsOfDirectory(atPath: home.path)) ?? [] },
@@ -167,12 +174,14 @@ actor ClaudeAccountDetector {
                     let defaults = UserDefaults.standard
                     return Memory(
                         cardIDs: defaults.dictionary(forKey: cardsKey) as? [String: String] ?? [:],
-                        standardAccount: defaults.string(forKey: standardKey)
+                        standardAccount: defaults.string(forKey: standardKey),
+                        mergedAccount: defaults.string(forKey: mergedKey)
                     )
                 },
                 save: { memory in
                     UserDefaults.standard.set(memory.cardIDs, forKey: cardsKey)
                     UserDefaults.standard.set(memory.standardAccount, forKey: standardKey)
+                    UserDefaults.standard.set(memory.mergedAccount, forKey: mergedKey)
                 }
             )
         }()
@@ -227,9 +236,11 @@ actor ClaudeAccountDetector {
             standard: ClaudeLogin(profile: .standard, accountKey: memory.standardAccount),
             additional: additional,
             registered: memory.cardIDs,
+            merged: memory.mergedAccount,
             preferences: environment.preferences()
         )
         memory.cardIDs = result.registered
+        memory.mergedAccount = result.merged
         if memory != loaded { environment.save(memory) }
         cached = (result.cards, recordedAccounts(), now)
         return result.cards
