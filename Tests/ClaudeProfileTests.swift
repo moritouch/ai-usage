@@ -52,23 +52,21 @@ final class ClaudeProfileTests: XCTestCase {
     /// 一方で、一度もカードにしていないフォルダは、確かめられないまま増やさない。
     func testUncertainKeychainAnswerKeepsOnlyKnownLogins() {
         func detect(
-            _ state: ClaudeLogin.State, previous: [ClaudeLogin] = [], registeredIDs: Set<String> = []
+            _ state: ClaudeLogin.State, previous: [ClaudeLogin] = [], knownIDs: Set<String> = []
         ) -> [ClaudeLogin] {
             ClaudeProfile.detect(
                 home: home, entries: [".claude-work"], isDirectory: { _ in true },
-                state: { _ in state }, previous: previous, registeredIDs: registeredIDs
+                state: { _ in state }, previous: previous, knownIDs: knownIDs
             )
         }
         let known = [ClaudeLogin(profile: work, accountKey: "a")]
 
         XCTAssertEqual(detect(.unknown, previous: known), known)
-        XCTAssertEqual(detect(.accessDenied, previous: known).map(\.isAccessDenied), [true])
-        XCTAssertEqual(
-            detect(.unknown, registeredIDs: ["claude-code-dd1118a7"]).map(\.profile), [work]
-        )
+        XCTAssertEqual(detect(.accessDenied, previous: known), known)
+        XCTAssertEqual(detect(.unknown, knownIDs: ["claude-code-dd1118a7"]).map(\.profile), [work])
         XCTAssertTrue(detect(.unknown).isEmpty)
         // 「ログイン情報が無い」と分かったときは、ログアウトしたものとして外す。
-        XCTAssertTrue(detect(.signedOut, previous: known, registeredIDs: ["claude-code-dd1118a7"]).isEmpty)
+        XCTAssertTrue(detect(.signedOut, previous: known, knownIDs: ["claude-code-dd1118a7"]).isEmpty)
     }
 
     func testLabelComesFromTheFolderName() {

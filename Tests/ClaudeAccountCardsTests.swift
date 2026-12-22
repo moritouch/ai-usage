@@ -3,8 +3,8 @@ import XCTest
 
 /// Claude Codeのカードは、フォルダの数ではなくアカウントの数だけ出す。
 final class ClaudeAccountCardsTests: XCTestCase {
-    private let own = ClaudeProfile.configured(directory: "/Users/example/.claude-own", label: "own")
-    private let cli = ClaudeProfile.configured(directory: "/Users/example/.claude-own-cli", label: "own-cli")
+    private let home = ClaudeProfile.configured(directory: "/Users/example/.claude-home", label: "home")
+    private let work = ClaudeProfile.configured(directory: "/Users/example/.claude-work", label: "work")
     private let team = ClaudeLogin(profile: .standard, accountKey: "team")
 
     // MARK: - ログインしているか、誰のものか
@@ -71,62 +71,62 @@ final class ClaudeAccountCardsTests: XCTestCase {
 
     func testLoginsOfTheSameAccountShareOneCard() {
         let logins = [
-            ClaudeLogin(profile: own, accountKey: "personal"),
-            ClaudeLogin(profile: cli, accountKey: "personal"),
+            ClaudeLogin(profile: home, accountKey: "personal"),
+            ClaudeLogin(profile: work, accountKey: "personal"),
         ]
         let result = ClaudeCard.grouping(standard: team, additional: logins, registered: [:])
 
-        XCTAssertEqual(result.cards.map(\.agentID), ["claude-code", own.agentID])
-        XCTAssertEqual(result.cards.last?.logins.map(\.profile), [own, cli])
+        XCTAssertEqual(result.cards.map(\.agentID), ["claude-code", home.agentID])
+        XCTAssertEqual(result.cards.last?.logins.map(\.profile), [home, work])
     }
 
     /// 別のフォルダでログインし直しても、名前や並び順の付いたカードを使い続ける。
     func testNewFolderOfAKnownAccountKeepsTheExistingCard() {
         let before = ClaudeCard.grouping(
-            standard: team, additional: [ClaudeLogin(profile: cli, accountKey: "personal")], registered: [:]
+            standard: team, additional: [ClaudeLogin(profile: work, accountKey: "personal")], registered: [:]
         )
         let both = ClaudeCard.grouping(
             standard: team,
             additional: [
-                ClaudeLogin(profile: own, accountKey: "personal"),
-                ClaudeLogin(profile: cli, accountKey: "personal"),
+                ClaudeLogin(profile: home, accountKey: "personal"),
+                ClaudeLogin(profile: work, accountKey: "personal"),
             ],
             registered: before.registered
         )
-        XCTAssertEqual(both.cards.map(\.agentID), ["claude-code", cli.agentID])
-        XCTAssertEqual(both.cards.last?.name, "Claude Code · own-cli")
+        XCTAssertEqual(both.cards.map(\.agentID), ["claude-code", work.agentID])
+        XCTAssertEqual(both.cards.last?.name, "Claude Code · work")
 
         let moved = ClaudeCard.grouping(
-            standard: team, additional: [ClaudeLogin(profile: own, accountKey: "personal")],
+            standard: team, additional: [ClaudeLogin(profile: home, accountKey: "personal")],
             registered: before.registered
         )
-        XCTAssertEqual(moved.cards.last?.agentID, cli.agentID)
+        XCTAssertEqual(moved.cards.last?.agentID, work.agentID)
     }
 
     /// フォルダに別のアカウントでログインし直したら、前のアカウントのカードを引き継がない。
     func testAnotherAccountInTheSameFolderGetsItsOwnCard() throws {
         let before = ClaudeCard.grouping(
-            standard: team, additional: [ClaudeLogin(profile: cli, accountKey: "personal")], registered: [:]
+            standard: team, additional: [ClaudeLogin(profile: work, accountKey: "personal")], registered: [:]
         )
         let after = ClaudeCard.grouping(
             standard: team,
             additional: [
-                ClaudeLogin(profile: own, accountKey: "personal"),
-                ClaudeLogin(profile: cli, accountKey: "client"),
+                ClaudeLogin(profile: home, accountKey: "personal"),
+                ClaudeLogin(profile: work, accountKey: "client"),
             ],
             registered: before.registered
         )
         let ids = after.cards.map(\.agentID)
         XCTAssertEqual(ids.count, 3)
         XCTAssertEqual(Set(ids).count, 3)
-        XCTAssertEqual(ids[1], cli.agentID)
-        XCTAssertEqual(after.cards[1].logins.map(\.profile), [own])
+        XCTAssertEqual(ids[1], work.agentID)
+        XCTAssertEqual(after.cards[1].logins.map(\.profile), [home])
         XCTAssertTrue(ids[2].hasPrefix("claude-code-"))
     }
 
     func testAccountAlreadyShownByTheDefaultCardIsNotRepeated() {
         let result = ClaudeCard.grouping(
-            standard: team, additional: [ClaudeLogin(profile: cli, accountKey: "team")], registered: [:]
+            standard: team, additional: [ClaudeLogin(profile: work, accountKey: "team")], registered: [:]
         )
         XCTAssertEqual(result.cards.map(\.agentID), ["claude-code"])
         XCTAssertEqual(result.cards.first?.name, "Claude Code")
@@ -137,12 +137,165 @@ final class ClaudeAccountCardsTests: XCTestCase {
         let result = ClaudeCard.grouping(
             standard: ClaudeLogin(profile: .standard, accountKey: nil),
             additional: [
-                ClaudeLogin(profile: own, accountKey: nil), ClaudeLogin(profile: cli, accountKey: nil),
+                ClaudeLogin(profile: home, accountKey: nil), ClaudeLogin(profile: work, accountKey: nil),
             ],
             registered: [:]
         )
-        XCTAssertEqual(result.cards.map(\.agentID), ["claude-code", own.agentID, cli.agentID])
+        XCTAssertEqual(result.cards.map(\.agentID), ["claude-code", home.agentID, work.agentID])
         XCTAssertTrue(result.registered.isEmpty)
+    }
+
+    /// あるアカウントのカードの元になったフォルダへ、誰のものか分からないログインが入っても、
+    /// idは重ならない。重なると、片方の名前や非表示がもう片方にも効いてしまう。
+    func testUnidentifiedLoginNeverSharesAnIdentifiedCardID() {
+        let result = ClaudeCard.grouping(
+            standard: team,
+            additional: [
+                ClaudeLogin(profile: home, accountKey: "personal"), ClaudeLogin(profile: work, accountKey: nil),
+            ],
+            registered: ["personal": work.agentID]
+        )
+        let ids = result.cards.map(\.agentID)
+        XCTAssertEqual(ids[1], work.agentID)
+        XCTAssertEqual(Set(ids).count, 3)
+        XCTAssertTrue(ids[2].hasPrefix("claude-code-"))
+    }
+
+    /// 契約を変えた直後などに誰のものか分からなくなっても、別のカードを増やさない。
+    func testAccountThatBecomesUnidentifiedKeepsItsCard() {
+        let result = ClaudeCard.grouping(
+            standard: team, additional: [ClaudeLogin(profile: work, accountKey: nil)],
+            registered: ["personal": work.agentID]
+        )
+        XCTAssertEqual(result.cards.map(\.agentID), ["claude-code", work.agentID])
+    }
+
+    // MARK: - フォルダごとのカードから上げたとき
+
+    private var bothPersonal: [ClaudeLogin] {
+        [ClaudeLogin(profile: home, accountKey: "personal"), ClaudeLogin(profile: work, accountKey: "personal")]
+    }
+
+    /// 重複したカードの片方を隠していた人から、表示していた方を消さない。
+    func testUpgradeKeepsTheVisibleCard() {
+        let result = ClaudeCard.grouping(
+            standard: team, additional: bothPersonal, registered: nil,
+            preferences: ClaudeCard.Preferences(hidden: [home.agentID])
+        )
+        XCTAssertEqual(result.cards.map(\.agentID), ["claude-code", work.agentID])
+        XCTAssertEqual(result.cards.last?.logins.map(\.profile), [work, home])
+    }
+
+    func testUpgradeKeepsTheNamedOrReorderedCard() {
+        for preferences in [
+            ClaudeCard.Preferences(named: [work.agentID]),
+            ClaudeCard.Preferences(ordered: [work.agentID]),
+            ClaudeCard.Preferences(named: [work.agentID], ordered: [home.agentID]),
+        ] {
+            let result = ClaudeCard.grouping(
+                standard: team, additional: bothPersonal, registered: nil, preferences: preferences
+            )
+            XCTAssertEqual(result.cards.last?.agentID, work.agentID)
+        }
+    }
+
+    /// 既定のカードを隠して追加のカードで見ていた人から、アカウントごと消さない。
+    /// 上げたあとに自分で隠したときは、まとめたカードを別に出し直さない。
+    func testHiddenDefaultCardKeepsTheSeparateCardOnlyAfterUpgrade() {
+        let same = [ClaudeLogin(profile: work, accountKey: "team")]
+        let hidden = ClaudeCard.Preferences(hidden: ["claude-code"])
+
+        let upgraded = ClaudeCard.grouping(
+            standard: team, additional: same, registered: nil, preferences: hidden
+        )
+        XCTAssertEqual(upgraded.cards.map(\.agentID), ["claude-code", work.agentID])
+        let next = ClaudeCard.grouping(
+            standard: team, additional: same, registered: upgraded.registered, preferences: hidden
+        )
+        XCTAssertEqual(next.cards.map(\.agentID), ["claude-code", work.agentID])
+
+        let hiddenLater = ClaudeCard.grouping(
+            standard: team, additional: same, registered: [:], preferences: hidden
+        )
+        XCTAssertEqual(hiddenLater.cards.map(\.agentID), ["claude-code"])
+    }
+
+    // MARK: - 検出の持ち越し
+
+    /// 検出器の差し替え先。Keychain・ホーム・設定の代わりをする。
+    private final class Machine: @unchecked Sendable {
+        var states: [String: ClaudeLogin.State] = [:]
+        var recorded: [String: String] = [:]
+        var memory = ClaudeAccountDetector.Memory()
+        var reads = 0
+
+        func detector(folders: [String]) -> ClaudeAccountDetector {
+            ClaudeAccountDetector(environment: .init(
+                home: URL(fileURLWithPath: "/Users/example", isDirectory: true),
+                entries: { folders },
+                isDirectory: { _ in true },
+                state: { profile in
+                    self.reads += 1
+                    return self.states[profile.agentID] ?? .signedOut
+                },
+                recordedAccount: { self.recorded[$0.agentID] },
+                preferences: { ClaudeCard.Preferences() },
+                load: { self.memory },
+                save: { self.memory = $0 }
+            ))
+        }
+    }
+
+    /// 起動直後に既定の項目だけ読めなくても、既定と同じアカウントのカードを増やさない。
+    func testUnreadableDefaultLoginAfterRestartDoesNotAddACard() async {
+        let machine = Machine()
+        machine.states = ["claude-code": .signedIn(accountKey: "team"), work.agentID: .signedIn(accountKey: "team")]
+        let before = await machine.detector(folders: [".claude-work"]).cards()
+        XCTAssertEqual(before.map(\.agentID), ["claude-code"])
+
+        for failure in [ClaudeLogin.State.unknown, .accessDenied] {
+            machine.states["claude-code"] = failure
+            let restarted = await machine.detector(folders: [".claude-work"]).cards()
+            XCTAssertEqual(restarted.map(\.agentID), ["claude-code"])
+        }
+    }
+
+    /// 期限内は `security` を起動しない。別のアカウントでログインし直したら、待たずに調べ直す。
+    func testSigningInWithAnotherAccountIsNoticedBeforeTheCacheExpires() async {
+        let machine = Machine()
+        machine.states = ["claude-code": .signedIn(accountKey: "team"), work.agentID: .signedIn(accountKey: "a")]
+        machine.recorded = ["claude-code": "team", work.agentID: "a"]
+        let detector = machine.detector(folders: [".claude-work"])
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+
+        _ = await detector.cards(now: start)
+        let reads = machine.reads
+        _ = await detector.cards(now: start.addingTimeInterval(60))
+        XCTAssertEqual(machine.reads, reads)
+
+        machine.states[work.agentID] = .signedIn(accountKey: "b")
+        machine.recorded[work.agentID] = "b"
+        let cards = await detector.cards(now: start.addingTimeInterval(120))
+        XCTAssertEqual(cards.last?.logins.map(\.accountKey), ["b"])
+        XCTAssertNotEqual(cards.last?.agentID, work.agentID)
+    }
+
+    /// 検出で断った項目を取得が読み直すと、同じダイアログが続けて出る。
+    func testDeniedItemIsNotReadAgainUntilTheUserRechecks() {
+        let denials = KeychainDenials()
+        var asked = 0
+        func read(_ status: OSStatus) -> OSStatus {
+            denials.read(service: "fixture") { asked += 1; return (status, nil) }.status
+        }
+
+        XCTAssertEqual(read(errSecNotAvailable), errSecNotAvailable)
+        XCTAssertEqual(read(errSecAuthFailed), errSecAuthFailed)
+        XCTAssertEqual(read(errSecSuccess), errSecAuthFailed)
+        XCTAssertEqual(asked, 2)
+
+        denials.reset()
+        XCTAssertEqual(read(errSecSuccess), errSecSuccess)
+        XCTAssertEqual(asked, 3)
     }
 
     // MARK: - まとめたカードの読み取り
@@ -159,30 +312,80 @@ final class ClaudeAccountCardsTests: XCTestCase {
     }
 
     func testExpiredLoginFallsBackToAnotherLoginOfTheSameAccount() async {
-        let card = ClaudeCard(agentID: cli.agentID, name: "Claude Code · own-cli", logins: [
-            ClaudeLogin(profile: cli, accountKey: "personal"),
-            ClaudeLogin(profile: own, accountKey: "personal"),
+        let card = ClaudeCard(agentID: work.agentID, name: "Claude Code · work", logins: [
+            ClaudeLogin(profile: work, accountKey: "personal"),
+            ClaudeLogin(profile: home, accountKey: "personal"),
         ])
         let response = live(17)
         let agent = await ClaudeCollector.collect(card) { login in
-            login.profile == self.cli ? .unavailable(.credentialExpired) : response
+            login.profile == self.work ? .unavailable(.credentialExpired) : response
         }
-        XCTAssertEqual(agent.id, cli.agentID)
-        XCTAssertEqual(agent.name, "Claude Code · own-cli")
+        XCTAssertEqual(agent.id, work.agentID)
+        XCTAssertEqual(agent.name, "Claude Code · work")
         XCTAssertEqual(agent.windows.map(\.usedPercent), [17])
     }
 
     /// 混雑中に別のログインで聞き直すと、同じアカウントの制限をさらに悪くする。
     func testRateLimitDoesNotTryAnotherLogin() async {
-        let card = ClaudeCard(agentID: cli.agentID, name: "Claude Code · own-cli", logins: [
-            ClaudeLogin(profile: cli, accountKey: "personal"),
-            ClaudeLogin(profile: own, accountKey: "personal"),
+        let card = ClaudeCard(agentID: work.agentID, name: "Claude Code · work", logins: [
+            ClaudeLogin(profile: work, accountKey: "personal"),
+            ClaudeLogin(profile: home, accountKey: "personal"),
         ])
         var asked: [ClaudeProfile] = []
         _ = await ClaudeCollector.collect(card) { login in
             asked.append(login.profile)
             return .unavailable(.rateLimited)
         }
-        XCTAssertEqual(asked, [cli])
+        XCTAssertEqual(asked, [work])
+    }
+
+    /// どのログインでも取れないときは、先頭の最後の値と案内を残す。
+    func testLastKnownValueStaysWhenEveryLoginFails() async {
+        let card = ClaudeCard(agentID: work.agentID, name: "Claude Code · work", logins: [
+            ClaudeLogin(profile: work, accountKey: "personal"),
+            ClaudeLogin(profile: home, accountKey: "personal"),
+        ])
+        guard case let .result(fresh) = live(42) else { return XCTFail("値が無い") }
+        let stale = ClaudeUsageAPI.FetchResponse.result(ClaudeUsageAPI.FetchResult(
+            payload: fresh.payload, observedAt: fresh.observedAt, plan: nil,
+            isStale: true, failureReason: .credentialExpired
+        ))
+        let agent = await ClaudeCollector.collect(card) { login in
+            login.profile == self.work ? stale : .unavailable(.networkOrServer)
+        }
+        XCTAssertEqual(agent.windows.map(\.usedPercent), [42])
+        XCTAssertEqual(agent.status, .stale)
+    }
+
+    /// 前のアカウントで取った値を、ログインし直したあとのアカウントの値として出さない。
+    func testUsageOfThePreviousAccountIsForgotten() async throws {
+        final class Server: @unchecked Sendable {
+            var outcomes: [ClaudeUsageAPI.AttemptOutcome] = []
+        }
+        guard case let .result(first) = live(80) else { return XCTFail("値が無い") }
+        let server = Server()
+        server.outcomes = [.success(first.payload, plan: nil), .failed]
+        let api = ClaudeUsageAPI(profile: work, dependencies: .init(
+            credentialState: {
+                .valid(ClaudeKeychain.OAuthCredential(
+                    accessToken: "fixture-token", refreshToken: nil, expiresAt: nil, scopes: [],
+                    subscriptionType: nil, rateLimitTier: nil, clientID: nil
+                ))
+            },
+            refresh: { _, _ in .networkOrServer },
+            sessionKey: { _ in nil },
+            hasSignedInAccount: { true },
+            performUsage: { _ in server.outcomes.removeFirst() }
+        ))
+
+        _ = await api.fetch(accountKey: "a")
+        guard case let .result(same) = await api.fetch(accountKey: "a") else { return XCTFail("値が消えた") }
+        XCTAssertEqual(same.payload.seven_day?.utilization, 80)
+        XCTAssertEqual(server.outcomes.count, 1)
+
+        guard case .unavailable = await api.fetch(accountKey: "b") else {
+            return XCTFail("前のアカウントの値が残っている")
+        }
+        XCTAssertTrue(server.outcomes.isEmpty)
     }
 }

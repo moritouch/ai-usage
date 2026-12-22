@@ -96,7 +96,7 @@ enum ClaudeWebUsageAPI {
     }
 
     /// 記録が資格情報と別の契約（個人のMaxとTeamなど）のものなら、表示名もシートも当てない。
-    /// Keychainの項目には組織IDが無いため、同じ種類の別組織までは見分けられない。
+    /// 組織IDを持たないKeychain項目もあるため、同じ種類の別組織までは見分けられない。
     static func plan(
         subscriptionType: String?,
         rateLimitTier: String?,

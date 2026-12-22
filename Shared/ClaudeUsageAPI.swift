@@ -30,9 +30,11 @@ actor ClaudeUsageAPI {
     private static let registry = Registry()
 
     let profile: ClaudeProfile
+    private let dependencies: Dependencies
 
-    init(profile: ClaudeProfile) {
+    init(profile: ClaudeProfile, dependencies: Dependencies? = nil) {
         self.profile = profile
+        self.dependencies = dependencies ?? .live(for: profile)
     }
 
     struct Window: Decodable, Sendable {
@@ -166,10 +168,12 @@ actor ClaudeUsageAPI {
     private var consecutiveFailures = 0
     private var lastFailure: FailureReason?
     private var inFlight: (id: UUID, task: Task<AttemptOutcome, Never>)?
+    private var accountKey: String?
 
     /// 直近の取得結果。通信できなければキャッシュ、無ければ失敗理由を返す。
-    func fetch(force: Bool = false) async -> FetchResponse {
+    func fetch(force: Bool = false, accountKey: String? = nil) async -> FetchResponse {
         let now = Date()
+        adopt(accountKey)
 
         // Actor は await 中に再入されるため、進行中の通信を明示的に共有する。
         if let inFlight {
@@ -191,12 +195,24 @@ actor ClaudeUsageAPI {
         }
 
         let id = UUID()
-        let deps = Dependencies.live(for: profile)
+        let deps = dependencies
         let task = Task {
             await Self.prepareCredentialAndPerform(using: deps)
         }
         inFlight = (id, task)
         return await completeAttempt(id: id, task: task)
+    }
+
+    /// 同じフォルダに別のアカウントでログインし直したら、前のアカウントの値と待ち時間を捨てる。
+    /// 残すと、前のアカウントの使用率が新しいアカウントのカードに出る。
+    private func adopt(_ key: String?) {
+        defer { accountKey = key }
+        guard accountKey != nil, accountKey != key else { return }
+        cached = nil
+        nextAttemptAt = nil
+        consecutiveFailures = 0
+        lastFailure = nil
+        inFlight = nil
     }
 
     private func completeAttempt(id: UUID, task: Task<AttemptOutcome, Never>) async -> FetchResponse {

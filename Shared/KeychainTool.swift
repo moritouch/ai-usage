@@ -150,3 +150,30 @@ enum KeychainTool {
         var isSet: Bool { lock.lock(); defer { lock.unlock() }; return value }
     }
 }
+
+/// 許可を断られた項目を覚えておき、利用者が再確認するまで読み直さない。
+///
+/// アカウントの検出と使用率の取得は同じ項目を読む。別々に覚えると、
+/// 片方で断った直後にもう片方が同じダイアログを出す。
+final class KeychainDenials: @unchecked Sendable {
+    static let shared = KeychainDenials()
+
+    private let lock = NSLock()
+    private var denied: [String: OSStatus] = [:]
+
+    func read(
+        service: String, using read: () -> (status: OSStatus, data: Data?)
+    ) -> (status: OSStatus, data: Data?) {
+        if let status = lock.withLock({ denied[service] }) { return (status, nil) }
+        let result = read()
+        if [errSecAuthFailed, errSecInteractionNotAllowed, errSecUserCanceled].contains(result.status) {
+            lock.withLock { denied[service] = result.status }
+        }
+        return result
+    }
+
+    /// 利用者が再確認したときだけ呼ぶ。
+    func reset() {
+        lock.withLock { denied = [:] }
+    }
+}

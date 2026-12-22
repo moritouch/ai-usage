@@ -14,12 +14,12 @@ import Foundation
 enum ClaudeCollector {
     /// 既定のアカウントと、見つかった追加のアカウント。既定のカードは常に先頭に置く。
     static func collectAll(force: Bool = false) async -> [AgentUsage] {
+        if force { KeychainDenials.shared.reset() }
         var agents: [AgentUsage] = []
         for card in await ClaudeAccountDetector.shared.cards(force: force) {
             agents.append(await collect(card) { login in
-                // 許可を断られた項目を続けて読むと、同じダイアログがもう一度出る。
-                guard !login.isAccessDenied else { return .unavailable(.credentialUnavailable) }
-                return await ClaudeUsageAPI.instance(for: login.profile).fetch(force: force)
+                await ClaudeUsageAPI.instance(for: login.profile)
+                    .fetch(force: force, accountKey: login.accountKey)
             })
         }
         return agents

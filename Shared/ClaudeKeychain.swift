@@ -343,6 +343,11 @@ enum ClaudeKeychain {
         return .signedIn(accountKey: accountKey(recordedAccount))
     }
 
+    /// ログイン記録にあるアカウント。ログインし直したことに気付くために使い、Keychainは読まない。
+    static func recordedAccountKey(profile: ClaudeProfile) -> String? {
+        ClaudeWebUsageAPI.recordedAccount(at: profile.accountFile).flatMap(accountKey)
+    }
+
     /// アカウントと組織の組。使用枠は組織ごとに別なので、同じ人でも契約が違えば分ける。
     /// 設定に残す値なので、IDそのものではなくハッシュにする。
     private static func accountKey(_ fields: [String: Any]) -> String? {
@@ -357,7 +362,9 @@ enum ClaudeKeychain {
     }
 
     private static func readRawItem(_ profile: ClaudeProfile) -> (OSStatus, KeychainItem?) {
-        let (status, data) = KeychainTool.read(service: profile.keychainService, account: NSUserName())
+        let (status, data) = KeychainDenials.shared.read(service: profile.keychainService) {
+            KeychainTool.read(service: profile.keychainService, account: NSUserName())
+        }
         guard status == errSecSuccess, let data else { return (status, nil) }
         return (status, KeychainItem(data: data))
     }

@@ -98,7 +98,7 @@ struct ClaudeProfile: Sendable, Hashable {
         isDirectory: (URL) -> Bool,
         state: (ClaudeProfile) -> ClaudeLogin.State,
         previous: [ClaudeLogin] = [],
-        registeredIDs: Set<String> = []
+        knownIDs: Set<String> = []
     ) -> [ClaudeLogin] {
         var found: [ClaudeLogin] = []
         for name in entries.sorted() {
@@ -118,14 +118,10 @@ struct ClaudeProfile: Sendable, Hashable {
                     match = ClaudeLogin(profile: profile, accountKey: accountKey)
                 case .signedOut:
                     break
-                case let failure:
+                case .accessDenied, .unknown:
                     let known = previous.first { $0.profile == profile }
-                    if kept == nil, known != nil || registeredIDs.contains(profile.agentID) {
-                        kept = ClaudeLogin(
-                            profile: profile,
-                            accountKey: known?.accountKey,
-                            isAccessDenied: failure == .accessDenied
-                        )
+                    if kept == nil, known != nil || knownIDs.contains(profile.agentID) {
+                        kept = ClaudeLogin(profile: profile, accountKey: known?.accountKey)
                     }
                 }
                 if match != nil { break }

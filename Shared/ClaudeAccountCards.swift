@@ -9,16 +9,14 @@ struct ClaudeLogin: Sendable, Equatable {
         /// 項目が無いか、Claudeのログイン情報を含まない。
         /// デスクトップ版アプリはコネクタ（MCP）の認証だけを同じ名前の項目へ書く。
         case signedOut
-        /// Keychainの許可ダイアログで拒否された。
+        /// Keychainの許可ダイアログで拒否された。ロック中や応答待ちの時間切れも含む。
         case accessDenied
-        /// ロック中や `security` の時間切れなどで確かめられなかった。
+        /// そのほかの理由で確かめられなかった。
         case unknown
     }
 
     let profile: ClaudeProfile
     let accountKey: String?
-    /// 拒否された項目は、利用者が再確認するまで読み直さない。
-    var isAccessDenied = false
 }
 
 /// Claude Codeのカード1枚分。同じアカウントのログインをまとめて持つ。
@@ -31,47 +29,70 @@ struct ClaudeCard: Sendable, Equatable {
     /// 先頭から順に試す。
     let logins: [ClaudeLogin]
 
+    /// 利用者がカードに付けた設定。まとめるときに、使っているカードの方を残すために見る。
+    struct Preferences: Sendable, Equatable {
+        var hidden: Set<String> = []
+        var named: Set<String> = []
+        var ordered: Set<String> = []
+
+        /// 表示しているもの、名前を付けたもの、並べ替えたものの順に優先する。小さいほど先。
+        fileprivate func rank(_ id: String) -> Int {
+            (hidden.contains(id) ? 4 : 0) + (named.contains(id) ? 0 : 2) + (ordered.contains(id) ? 0 : 1)
+        }
+    }
+
     /// ログインをアカウントごとにまとめる。
     ///
     /// カードのidはアカウントに結び付けて `registered` に覚える。フォルダを替えて
     /// ログインし直しても、付けた名前・並び順・非表示・ウィジェットの選択が同じカードに残り、
     /// 別のアカウントに移ることもない。
+    ///
+    /// `registered` がnilなのは、フォルダごとにカードを出していた版から上げた直後。
     static func grouping(
         standard: ClaudeLogin,
         additional: [ClaudeLogin],
-        registered: [String: String]
+        registered previous: [String: String]?,
+        preferences: Preferences = Preferences()
     ) -> (cards: [ClaudeCard], registered: [String: String]) {
-        var registered = registered
-        var standardLogins = [standard]
+        var registered = previous ?? [:]
         var groups: [(key: String?, logins: [ClaudeLogin])] = []
-
         for login in additional {
-            if let key = login.accountKey {
-                if key == standard.accountKey {
-                    standardLogins.append(login)
-                    continue
-                }
-                if let index = groups.firstIndex(where: { $0.key == key }) {
-                    groups[index].logins.append(login)
-                    continue
-                }
+            if let key = login.accountKey, let index = groups.firstIndex(where: { $0.key == key }) {
+                groups[index].logins.append(login)
+            } else {
+                groups.append((login.accountKey, [login]))
             }
-            groups.append((login.accountKey, [login]))
+        }
+
+        /// ほかのアカウントが使っていないフォルダのidから、利用者が使っているものを選ぶ。
+        func unusedFolderID(_ logins: [ClaudeLogin]) -> String? {
+            let used = Set(registered.values)
+            return logins.map(\.profile.agentID).filter { !used.contains($0) }
+                .min { preferences.rank($0) < preferences.rank($1) }
+        }
+
+        var standardLogins = [standard]
+        if let key = standard.accountKey, let index = groups.firstIndex(where: { $0.key == key }) {
+            // 既定のカードを隠して追加のカードで見ていた場合にまとめると、アカウントごと見えなくなる。
+            let ownID = registered[key] ?? (previous == nil ? unusedFolderID(groups[index].logins) : nil)
+            let isShownSeparately = preferences.hidden.contains(standard.profile.agentID)
+                && ownID.map { !preferences.hidden.contains($0) } ?? false
+            if !isShownSeparately { standardLogins += groups.remove(at: index).logins }
         }
 
         // 誰のものか分かるカードのidを先に決め、分からないものに横取りさせない。
         for group in groups {
             guard let key = group.key, registered[key] == nil else { continue }
-            let folderID = group.logins[0].profile.agentID
-            registered[key] = registered.values.contains(folderID)
-                ? ClaudeProfile.additionalAgentIDPrefix + ClaudeProfile.directoryHash(key)
-                : folderID
+            registered[key] = unusedFolderID(group.logins)
+                ?? ClaudeProfile.additionalAgentIDPrefix + ClaudeProfile.directoryHash(key)
         }
         let identified = Set(groups.compactMap { $0.key.flatMap { registered[$0] } })
 
         let cards = groups.map { group -> ClaudeCard in
             let folder = group.logins[0].profile
             guard let key = group.key, let id = registered[key] else {
+                // 契約を変えた直後などは、同じアカウントでも誰のものか一時的に分からなくなる。
+                // カードを増やさないよう、同時に出ているカードと重なるときだけidを変える。
                 let id = identified.contains(folder.agentID)
                     ? ClaudeProfile.additionalAgentIDPrefix
                         + ClaudeProfile.directoryHash(folder.keychainService)
@@ -96,65 +117,123 @@ struct ClaudeCard: Sendable, Equatable {
 /// ログインの検出結果を短時間だけ覚えておく。
 /// 定期更新のたびに `security` を何度も起動しないようにする。
 actor ClaudeAccountDetector {
-    static let shared = ClaudeAccountDetector()
+    /// 起動をまたいで覚えること。アカウントはハッシュだけを持つ。
+    struct Memory: Sendable, Equatable {
+        /// アカウントとカードのidの対応。まだ一度もまとめていなければnil。
+        var cardIDs: [String: String]?
+        /// 既定のアカウント。起動直後に読めなくても、同じアカウントのカードを増やさないために使う。
+        var standardAccount: String?
+    }
+
+    /// 端末に触れる部分。テストでは差し替える。
+    struct Environment: Sendable {
+        var home: URL
+        var entries: @Sendable () -> [String]
+        var isDirectory: @Sendable (URL) -> Bool
+        var state: @Sendable (ClaudeProfile) -> ClaudeLogin.State
+        /// ログイン記録にあるアカウント。Keychainは読まない。
+        var recordedAccount: @Sendable (ClaudeProfile) -> String?
+        var preferences: @Sendable () -> ClaudeCard.Preferences
+        var load: @Sendable () -> Memory
+        var save: @Sendable (Memory) -> Void
+
+        static let live: Environment = {
+            let home = FileManager.default.homeDirectoryForCurrentUser
+            let cardsKey = "claudeAccountCards"
+            let standardKey = "claudeStandardAccount"
+            return Environment(
+                home: home,
+                entries: { (try? FileManager.default.contentsOfDirectory(atPath: home.path)) ?? [] },
+                isDirectory: { url in
+                    var isDirectory: ObjCBool = false
+                    return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
+                        && isDirectory.boolValue
+                },
+                state: { ClaudeKeychain.loginState(profile: $0) },
+                recordedAccount: { ClaudeKeychain.recordedAccountKey(profile: $0) },
+                preferences: {
+                    let defaults = UserDefaults.standard
+                    return ClaudeCard.Preferences(
+                        hidden: Set(defaults.stringArray(forKey: "hiddenAgentIDs") ?? []),
+                        named: Set((defaults.dictionary(forKey: "agentDisplayNames") ?? [:]).keys),
+                        ordered: Set(defaults.stringArray(forKey: "agentOrder") ?? [])
+                    )
+                },
+                load: {
+                    let defaults = UserDefaults.standard
+                    return Memory(
+                        cardIDs: defaults.dictionary(forKey: cardsKey) as? [String: String],
+                        standardAccount: defaults.string(forKey: standardKey)
+                    )
+                },
+                save: { memory in
+                    UserDefaults.standard.set(memory.cardIDs, forKey: cardsKey)
+                    UserDefaults.standard.set(memory.standardAccount, forKey: standardKey)
+                }
+            )
+        }()
+    }
+
+    static let shared = ClaudeAccountDetector(environment: .live)
 
     private static let cacheInterval: TimeInterval = 5 * 60
-    private static let registeredKey = "claudeAccountCards"
 
-    private var cached: (cards: [ClaudeCard], at: Date)?
+    private let environment: Environment
+    private var cached: (cards: [ClaudeCard], recorded: [String?], at: Date)?
     /// 前回のログイン。確かめられなかったときに引き継ぐ。
-    private var standard = ClaudeLogin(profile: .standard, accountKey: nil)
     private var additional: [ClaudeLogin] = []
-    private var deniedServices: Set<String> = []
 
-    func cards(force: Bool = false) -> [ClaudeCard] {
-        let now = Date()
+    init(environment: Environment) {
+        self.environment = environment
+    }
+
+    func cards(force: Bool = false, now: Date = Date()) -> [ClaudeCard] {
         if !force, let cached {
             let age = now.timeIntervalSince(cached.at)
-            if age.isFinite, age >= 0, age < Self.cacheInterval { return cached.cards }
+            // 別のアカウントでログインし直したら、期限を待たずに調べ直す。
+            // 待つと、その間は新しいアカウントの値が前のアカウントのカードに出る。
+            if age.isFinite, age >= 0, age < Self.cacheInterval,
+               cached.recorded == recordedAccounts() {
+                return cached.cards
+            }
         }
-        if force { deniedServices = [] }
 
-        let defaults = UserDefaults.standard
-        let registered = defaults.dictionary(forKey: Self.registeredKey) as? [String: String] ?? [:]
-        let manager = FileManager.default
-        let home = manager.homeDirectoryForCurrentUser
+        let loaded = environment.load()
+        var memory = loaded
+        let preferences = environment.preferences()
         additional = ClaudeProfile.detect(
-            home: home,
-            entries: (try? manager.contentsOfDirectory(atPath: home.path)) ?? [],
-            isDirectory: { url in
-                var isDirectory: ObjCBool = false
-                return manager.fileExists(atPath: url.path, isDirectory: &isDirectory)
-                    && isDirectory.boolValue
-            },
-            state: { self.state(of: $0) },
+            home: environment.home,
+            entries: environment.entries(),
+            isDirectory: environment.isDirectory,
+            state: environment.state,
             previous: additional,
-            registeredIDs: Set(registered.values)
+            knownIDs: Set((memory.cardIDs ?? [:]).values)
+                .union(preferences.hidden).union(preferences.named).union(preferences.ordered)
         )
 
         // 既定のアカウントが誰かは、まとめる相手がいるときだけ調べる。
         if !additional.isEmpty {
-            switch state(of: .standard) {
-            case let .signedIn(key): standard = ClaudeLogin(profile: .standard, accountKey: key)
-            case .signedOut: standard = ClaudeLogin(profile: .standard, accountKey: nil)
+            switch environment.state(.standard) {
+            case let .signedIn(key): memory.standardAccount = key
+            case .signedOut: memory.standardAccount = nil
             case .accessDenied, .unknown: break
             }
         }
 
         let result = ClaudeCard.grouping(
-            standard: standard, additional: additional, registered: registered
+            standard: ClaudeLogin(profile: .standard, accountKey: memory.standardAccount),
+            additional: additional,
+            registered: memory.cardIDs,
+            preferences: preferences
         )
-        if result.registered != registered {
-            defaults.set(result.registered, forKey: Self.registeredKey)
-        }
-        cached = (result.cards, now)
+        if additional.contains(where: { $0.accountKey != nil }) { memory.cardIDs = result.registered }
+        if memory != loaded { environment.save(memory) }
+        cached = (result.cards, recordedAccounts(), now)
         return result.cards
     }
 
-    private func state(of profile: ClaudeProfile) -> ClaudeLogin.State {
-        guard !deniedServices.contains(profile.keychainService) else { return .accessDenied }
-        let state = ClaudeKeychain.loginState(profile: profile)
-        if state == .accessDenied { deniedServices.insert(profile.keychainService) }
-        return state
+    private func recordedAccounts() -> [String?] {
+        guard !additional.isEmpty else { return [] }
+        return ([.standard] + additional.map(\.profile)).map(environment.recordedAccount)
     }
 }
