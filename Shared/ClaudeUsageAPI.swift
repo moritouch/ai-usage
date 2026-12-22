@@ -203,16 +203,20 @@ actor ClaudeUsageAPI {
         return await completeAttempt(id: id, task: task)
     }
 
-    /// 同じフォルダに別のアカウントでログインし直したら、前のアカウントの値と待ち時間を捨てる。
+    /// 同じフォルダに別のアカウントでログインし直したら、前に取った値を捨てる。
     /// 残すと、前のアカウントの使用率が新しいアカウントのカードに出る。
     private func adopt(_ key: String?) {
-        defer { accountKey = key }
-        guard accountKey != nil, accountKey != key else { return }
+        guard accountKey != key else { return }
         cached = nil
-        nextAttemptAt = nil
-        consecutiveFailures = 0
-        lastFailure = nil
+        // 進行中の通信は止めずに、結果だけを捨てる。更新したtokenの書き戻しを途中で切らないため。
         inFlight = nil
+        // 誰のものか分からないときは同じアカウントかもしれないので、待ち時間は守る。
+        if accountKey != nil, key != nil {
+            nextAttemptAt = nil
+            consecutiveFailures = 0
+            lastFailure = nil
+        }
+        accountKey = key
     }
 
     private func completeAttempt(id: UUID, task: Task<AttemptOutcome, Never>) async -> FetchResponse {

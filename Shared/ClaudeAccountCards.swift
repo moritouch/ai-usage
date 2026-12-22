@@ -45,16 +45,15 @@ struct ClaudeCard: Sendable, Equatable {
     ///
     /// カードのidはアカウントに結び付けて `registered` に覚える。フォルダを替えて
     /// ログインし直しても、付けた名前・並び順・非表示・ウィジェットの選択が同じカードに残り、
-    /// 別のアカウントに移ることもない。
-    ///
-    /// `registered` がnilなのは、フォルダごとにカードを出していた版から上げた直後。
+    /// 別のアカウントに移ることもない。既定のカードにまとめたアカウントは、既定のidで覚える。
     static func grouping(
         standard: ClaudeLogin,
         additional: [ClaudeLogin],
-        registered previous: [String: String]?,
+        registered previous: [String: String],
         preferences: Preferences = Preferences()
     ) -> (cards: [ClaudeCard], registered: [String: String]) {
-        var registered = previous ?? [:]
+        let standardID = standard.profile.agentID
+        var registered = previous
         var groups: [(key: String?, logins: [ClaudeLogin])] = []
         for login in additional {
             if let key = login.accountKey, let index = groups.firstIndex(where: { $0.key == key }) {
@@ -73,16 +72,21 @@ struct ClaudeCard: Sendable, Equatable {
 
         var standardLogins = [standard]
         if let key = standard.accountKey, let index = groups.firstIndex(where: { $0.key == key }) {
-            // 既定のカードを隠して追加のカードで見ていた場合にまとめると、アカウントごと見えなくなる。
-            let ownID = registered[key] ?? (previous == nil ? unusedFolderID(groups[index].logins) : nil)
-            let isShownSeparately = preferences.hidden.contains(standard.profile.agentID)
+            // 既定のカードを隠して追加のカードで見ている人の分をまとめると、アカウントごと見えなくなる。
+            // まとめたあとに既定のカードを隠したのなら、別のカードで出し直さない。
+            let ownID = registered[key] ?? unusedFolderID(groups[index].logins)
+            let isShownSeparately = preferences.hidden.contains(standardID)
                 && ownID.map { !preferences.hidden.contains($0) } ?? false
-            if !isShownSeparately { standardLogins += groups.remove(at: index).logins }
+            if !isShownSeparately {
+                standardLogins += groups.remove(at: index).logins
+                registered[key] = standardID
+            }
         }
 
         // 誰のものか分かるカードのidを先に決め、分からないものに横取りさせない。
         for group in groups {
-            guard let key = group.key, registered[key] == nil else { continue }
+            guard let key = group.key, registered[key] == nil || registered[key] == standardID
+            else { continue }
             registered[key] = unusedFolderID(group.logins)
                 ?? ClaudeProfile.additionalAgentIDPrefix + ClaudeProfile.directoryHash(key)
         }
@@ -106,7 +110,7 @@ struct ClaudeCard: Sendable, Equatable {
         }
 
         let standardCard = ClaudeCard(
-            agentID: standard.profile.agentID,
+            agentID: standardID,
             name: standard.profile.agentName,
             logins: standardLogins
         )
@@ -119,8 +123,8 @@ struct ClaudeCard: Sendable, Equatable {
 actor ClaudeAccountDetector {
     /// 起動をまたいで覚えること。アカウントはハッシュだけを持つ。
     struct Memory: Sendable, Equatable {
-        /// アカウントとカードのidの対応。まだ一度もまとめていなければnil。
-        var cardIDs: [String: String]?
+        /// アカウントとカードのidの対応。
+        var cardIDs: [String: String] = [:]
         /// 既定のアカウント。起動直後に読めなくても、同じアカウントのカードを増やさないために使う。
         var standardAccount: String?
     }
@@ -162,7 +166,7 @@ actor ClaudeAccountDetector {
                 load: {
                     let defaults = UserDefaults.standard
                     return Memory(
-                        cardIDs: defaults.dictionary(forKey: cardsKey) as? [String: String],
+                        cardIDs: defaults.dictionary(forKey: cardsKey) as? [String: String] ?? [:],
                         standardAccount: defaults.string(forKey: standardKey)
                     )
                 },
@@ -200,23 +204,22 @@ actor ClaudeAccountDetector {
 
         let loaded = environment.load()
         var memory = loaded
-        let preferences = environment.preferences()
         additional = ClaudeProfile.detect(
             home: environment.home,
             entries: environment.entries(),
             isDirectory: environment.isDirectory,
             state: environment.state,
             previous: additional,
-            knownIDs: Set((memory.cardIDs ?? [:]).values)
-                .union(preferences.hidden).union(preferences.named).union(preferences.ordered)
+            knownIDs: Set(memory.cardIDs.values)
         )
 
         // 既定のアカウントが誰かは、まとめる相手がいるときだけ調べる。
         if !additional.isEmpty {
             switch environment.state(.standard) {
-            case let .signedIn(key): memory.standardAccount = key
+            case let .signedIn(key?): memory.standardAccount = key
             case .signedOut: memory.standardAccount = nil
-            case .accessDenied, .unknown: break
+            // 確かめられない間は前回のアカウントとみなす。まとめていたカードを増やさないため。
+            case .signedIn(nil), .accessDenied, .unknown: break
             }
         }
 
@@ -224,9 +227,9 @@ actor ClaudeAccountDetector {
             standard: ClaudeLogin(profile: .standard, accountKey: memory.standardAccount),
             additional: additional,
             registered: memory.cardIDs,
-            preferences: preferences
+            preferences: environment.preferences()
         )
-        if additional.contains(where: { $0.accountKey != nil }) { memory.cardIDs = result.registered }
+        memory.cardIDs = result.registered
         if memory != loaded { environment.save(memory) }
         cached = (result.cards, recordedAccounts(), now)
         return result.cards

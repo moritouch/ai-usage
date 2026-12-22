@@ -179,7 +179,7 @@ final class ClaudeAccountCardsTests: XCTestCase {
     /// 重複したカードの片方を隠していた人から、表示していた方を消さない。
     func testUpgradeKeepsTheVisibleCard() {
         let result = ClaudeCard.grouping(
-            standard: team, additional: bothPersonal, registered: nil,
+            standard: team, additional: bothPersonal, registered: [:],
             preferences: ClaudeCard.Preferences(hidden: [home.agentID])
         )
         XCTAssertEqual(result.cards.map(\.agentID), ["claude-code", work.agentID])
@@ -193,31 +193,49 @@ final class ClaudeAccountCardsTests: XCTestCase {
             ClaudeCard.Preferences(named: [work.agentID], ordered: [home.agentID]),
         ] {
             let result = ClaudeCard.grouping(
-                standard: team, additional: bothPersonal, registered: nil, preferences: preferences
+                standard: team, additional: bothPersonal, registered: [:], preferences: preferences
             )
             XCTAssertEqual(result.cards.last?.agentID, work.agentID)
         }
     }
 
-    /// 既定のカードを隠して追加のカードで見ていた人から、アカウントごと消さない。
-    /// 上げたあとに自分で隠したときは、まとめたカードを別に出し直さない。
-    func testHiddenDefaultCardKeepsTheSeparateCardOnlyAfterUpgrade() {
+    /// 既定のカードを隠して追加のカードで見ている人から、アカウントごと消さない。
+    func testAccountShownOnlyByItsOwnCardStaysVisible() {
         let same = [ClaudeLogin(profile: work, accountKey: "team")]
         let hidden = ClaudeCard.Preferences(hidden: ["claude-code"])
 
         let upgraded = ClaudeCard.grouping(
-            standard: team, additional: same, registered: nil, preferences: hidden
+            standard: team, additional: same, registered: [:], preferences: hidden
         )
         XCTAssertEqual(upgraded.cards.map(\.agentID), ["claude-code", work.agentID])
         let next = ClaudeCard.grouping(
             standard: team, additional: same, registered: upgraded.registered, preferences: hidden
         )
         XCTAssertEqual(next.cards.map(\.agentID), ["claude-code", work.agentID])
+    }
 
-        let hiddenLater = ClaudeCard.grouping(
-            standard: team, additional: same, registered: [:], preferences: hidden
+    /// まとめたカードを隠したら、以前の別のカードで出し直さない。
+    /// 既定のアカウントを替えて再び分かれたときは、元のカードに戻す。
+    func testHidingTheMergedCardDoesNotBringBackTheOldOne() {
+        let login = [ClaudeLogin(profile: work, accountKey: "personal")]
+        let personal = ClaudeLogin(profile: .standard, accountKey: "personal")
+        let separate = ClaudeCard.grouping(standard: team, additional: login, registered: [:])
+        XCTAssertEqual(separate.cards.last?.agentID, work.agentID)
+
+        let merged = ClaudeCard.grouping(
+            standard: personal, additional: login, registered: separate.registered
         )
-        XCTAssertEqual(hiddenLater.cards.map(\.agentID), ["claude-code"])
+        XCTAssertEqual(merged.cards.map(\.agentID), ["claude-code"])
+        let hidden = ClaudeCard.grouping(
+            standard: personal, additional: login, registered: merged.registered,
+            preferences: ClaudeCard.Preferences(hidden: ["claude-code"])
+        )
+        XCTAssertEqual(hidden.cards.map(\.agentID), ["claude-code"])
+
+        let splitAgain = ClaudeCard.grouping(
+            standard: team, additional: login, registered: hidden.registered
+        )
+        XCTAssertEqual(splitAgain.cards.map(\.agentID), ["claude-code", work.agentID])
     }
 
     // MARK: - 検出の持ち越し
@@ -227,6 +245,7 @@ final class ClaudeAccountCardsTests: XCTestCase {
         var states: [String: ClaudeLogin.State] = [:]
         var recorded: [String: String] = [:]
         var memory = ClaudeAccountDetector.Memory()
+        var preferences = ClaudeCard.Preferences()
         var reads = 0
 
         func detector(folders: [String]) -> ClaudeAccountDetector {
@@ -239,7 +258,7 @@ final class ClaudeAccountCardsTests: XCTestCase {
                     return self.states[profile.agentID] ?? .signedOut
                 },
                 recordedAccount: { self.recorded[$0.agentID] },
-                preferences: { ClaudeCard.Preferences() },
+                preferences: { self.preferences },
                 load: { self.memory },
                 save: { self.memory = $0 }
             ))
@@ -253,11 +272,28 @@ final class ClaudeAccountCardsTests: XCTestCase {
         let before = await machine.detector(folders: [".claude-work"]).cards()
         XCTAssertEqual(before.map(\.agentID), ["claude-code"])
 
-        for failure in [ClaudeLogin.State.unknown, .accessDenied] {
+        for failure in [ClaudeLogin.State.unknown, .accessDenied, .signedIn(accountKey: nil)] {
             machine.states["claude-code"] = failure
             let restarted = await machine.detector(folders: [".claude-work"]).cards()
             XCTAssertEqual(restarted.map(\.agentID), ["claude-code"])
         }
+    }
+
+    /// コネクタの認証だけのフォルダは、並べ替えや名前付けをしたことがあっても、
+    /// Keychainを読めない間にカードとして戻さない。ログイン済みと確かめたフォルダは残す。
+    func testUnreadableKeychainDoesNotBringBackAConnectorOnlyCard() async {
+        let machine = Machine()
+        machine.states = ["claude-code": .signedIn(accountKey: "team"), work.agentID: .signedIn(accountKey: "personal")]
+        machine.preferences = ClaudeCard.Preferences(
+            named: [home.agentID], ordered: ["claude-code", home.agentID, work.agentID]
+        )
+        let folders = [".claude-home", ".claude-work"]
+        let before = await machine.detector(folders: folders).cards()
+        XCTAssertEqual(before.map(\.agentID), ["claude-code", work.agentID])
+
+        machine.states = ["claude-code": .accessDenied, home.agentID: .accessDenied, work.agentID: .accessDenied]
+        let restarted = await machine.detector(folders: folders).cards()
+        XCTAssertEqual(restarted.map(\.agentID), ["claude-code", work.agentID])
     }
 
     /// 期限内は `security` を起動しない。別のアカウントでログインし直したら、待たずに調べ直す。
@@ -357,15 +393,13 @@ final class ClaudeAccountCardsTests: XCTestCase {
         XCTAssertEqual(agent.status, .stale)
     }
 
-    /// 前のアカウントで取った値を、ログインし直したあとのアカウントの値として出さない。
-    func testUsageOfThePreviousAccountIsForgotten() async throws {
-        final class Server: @unchecked Sendable {
-            var outcomes: [ClaudeUsageAPI.AttemptOutcome] = []
-        }
-        guard case let .result(first) = live(80) else { return XCTFail("値が無い") }
-        let server = Server()
-        server.outcomes = [.success(first.payload, plan: nil), .failed]
-        let api = ClaudeUsageAPI(profile: work, dependencies: .init(
+    private final class Server: @unchecked Sendable {
+        var outcomes: [ClaudeUsageAPI.AttemptOutcome]
+        init(_ outcomes: [ClaudeUsageAPI.AttemptOutcome]) { self.outcomes = outcomes }
+    }
+
+    private func api(_ server: Server) -> ClaudeUsageAPI {
+        ClaudeUsageAPI(profile: work, dependencies: .init(
             credentialState: {
                 .valid(ClaudeKeychain.OAuthCredential(
                     accessToken: "fixture-token", refreshToken: nil, expiresAt: nil, scopes: [],
@@ -377,6 +411,13 @@ final class ClaudeAccountCardsTests: XCTestCase {
             hasSignedInAccount: { true },
             performUsage: { _ in server.outcomes.removeFirst() }
         ))
+    }
+
+    /// 前のアカウントで取った値を、ログインし直したあとのアカウントの値として出さない。
+    func testUsageOfThePreviousAccountIsForgotten() async {
+        guard case let .result(first) = live(80) else { return XCTFail("値が無い") }
+        let server = Server([.success(first.payload, plan: nil), .failed])
+        let api = api(server)
 
         _ = await api.fetch(accountKey: "a")
         guard case let .result(same) = await api.fetch(accountKey: "a") else { return XCTFail("値が消えた") }
@@ -386,6 +427,21 @@ final class ClaudeAccountCardsTests: XCTestCase {
         guard case .unavailable = await api.fetch(accountKey: "b") else {
             return XCTFail("前のアカウントの値が残っている")
         }
+        XCTAssertTrue(server.outcomes.isEmpty)
+    }
+
+    /// 混雑中に誰のものか分からなくなっても、同じアカウントかもしれないので待ち時間を守る。
+    /// 別のアカウントと分かったときは、前のアカウントの待ち時間を引き継がない。
+    func testRateLimitIsHonoredUntilAnotherAccountIsConfirmed() async {
+        let server = Server([.rateLimited(retryAt: nil), .failed])
+        let api = api(server)
+
+        _ = await api.fetch(accountKey: "a")
+        _ = await api.fetch(accountKey: nil)
+        _ = await api.fetch(accountKey: "a")
+        XCTAssertEqual(server.outcomes.count, 1)
+
+        _ = await api.fetch(accountKey: "b")
         XCTAssertTrue(server.outcomes.isEmpty)
     }
 }
