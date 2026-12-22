@@ -119,7 +119,7 @@ struct AgentUsage: Codable, Hashable, Identifiable {
     var note: String?         // 未取得時に何をすれば良いかの案内
 
     /// Claude Codeのカードか。`CLAUDE_CONFIG_DIR` で分けたアカウントは
-    /// `claude-code-<フォルダのハッシュ>` になるが、色や案内は同じものを使う。
+    /// `claude-code-<ハッシュ>` になるが、色や案内は同じものを使う。
     var isClaudeCode: Bool {
         id == "claude-code" || id.hasPrefix("claude-code-")
     }

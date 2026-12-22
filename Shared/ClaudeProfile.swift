@@ -85,30 +85,22 @@ struct ClaudeProfile: Sendable, Hashable {
     /// 見つけるアカウントの上限。スナップショットとウィジェットの枠に収める。
     static let maximumAdditionalProfiles = 8
 
-    /// Keychain項目の有無。確かめられなかった場合（Keychainがロック中、`security` の
-    /// 時間切れなど）は `unknown` とし、無いとは扱わない。
-    enum ItemPresence: Sendable {
-        case present
-        case absent
-        case unknown
-    }
-
-    /// ホーム直下の `.claude*` フォルダのうち、Claude Codeが認証情報を保存しているもの。
+    /// ホーム直下の `.claude*` フォルダのうち、ターミナル版Claude Codeでログイン済みのもの。
     ///
-    /// フォルダ名だけでは選ばない。`.claude-worktrees` のような別用途のフォルダや、
-    /// デスクトップ版アプリが使う設定フォルダには、このKeychain項目が無い。
-    /// 項目の有無だけを確かめ、中身（トークン）はここでは読まない。
+    /// フォルダ名やKeychain項目の有無だけでは選ばない。デスクトップ版アプリの設定フォルダにも、
+    /// コネクタ（MCP）の認証だけが入った同じ名前の項目ができる。
     ///
-    /// 有無を確かめられなかったフォルダは、前回見つけていればそのまま残す。
+    /// 確かめられなかったフォルダは、前回見つけたか、以前カードにしたものだけ残す。
     /// 一時的な失敗でカードごと消すと、最後の値をStaleとして残すこともできなくなる。
     static func detect(
         home: URL,
         entries: [String],
         isDirectory: (URL) -> Bool,
-        presence: (_ service: String) -> ItemPresence,
-        previous: [ClaudeProfile] = []
-    ) -> [ClaudeProfile] {
-        var found: [ClaudeProfile] = []
+        state: (ClaudeProfile) -> ClaudeLogin.State,
+        previous: [ClaudeLogin] = [],
+        registeredIDs: Set<String> = []
+    ) -> [ClaudeLogin] {
+        var found: [ClaudeLogin] = []
         for name in entries.sorted() {
             guard found.count < maximumAdditionalProfiles,
                   let label = label(forDirectoryName: name)
@@ -117,57 +109,29 @@ struct ClaudeProfile: Sendable, Hashable {
             guard isDirectory(url) else { continue }
 
             // 末尾の `/` の有無でハッシュが変わる。書き方の両方を確かめる。
-            let path = url.path
-            var uncertain = false
-            var match: ClaudeProfile?
-            for candidate in [path, path + "/"] {
+            var match: ClaudeLogin?
+            var kept: ClaudeLogin?
+            for candidate in [url.path, url.path + "/"] {
                 let profile = configured(directory: candidate, label: label)
-                switch presence(profile.keychainService) {
-                case .present: match = profile
-                case .unknown: uncertain = true
-                case .absent: break
+                switch state(profile) {
+                case let .signedIn(accountKey):
+                    match = ClaudeLogin(profile: profile, accountKey: accountKey)
+                case .signedOut:
+                    break
+                case let failure:
+                    let known = previous.first { $0.profile == profile }
+                    if kept == nil, known != nil || registeredIDs.contains(profile.agentID) {
+                        kept = ClaudeLogin(
+                            profile: profile,
+                            accountKey: known?.accountKey,
+                            isAccessDenied: failure == .accessDenied
+                        )
+                    }
                 }
                 if match != nil { break }
             }
-            if match == nil, uncertain {
-                match = previous.first { $0.configRoot.path == url.path }
-            }
-            if let match { found.append(match) }
+            if let login = match ?? kept { found.append(login) }
         }
         return found
-    }
-}
-
-/// 追加アカウントの検出結果を短時間だけ覚えておく。
-/// 定期更新のたびに `security` を何度も起動しないようにする。
-actor ClaudeProfileDetector {
-    static let shared = ClaudeProfileDetector()
-
-    private static let cacheInterval: TimeInterval = 5 * 60
-    private var cached: (profiles: [ClaudeProfile], at: Date)?
-
-    func additionalProfiles(force: Bool = false) -> [ClaudeProfile] {
-        let now = Date()
-        if !force, let cached {
-            let age = now.timeIntervalSince(cached.at)
-            if age.isFinite, age >= 0, age < Self.cacheInterval { return cached.profiles }
-        }
-
-        let manager = FileManager.default
-        let home = manager.homeDirectoryForCurrentUser
-        let entries = (try? manager.contentsOfDirectory(atPath: home.path)) ?? []
-        let profiles = ClaudeProfile.detect(
-            home: home,
-            entries: entries,
-            isDirectory: { url in
-                var isDirectory: ObjCBool = false
-                return manager.fileExists(atPath: url.path, isDirectory: &isDirectory)
-                    && isDirectory.boolValue
-            },
-            presence: { ClaudeKeychain.itemPresence(service: $0) },
-            previous: cached?.profiles ?? []
-        )
-        cached = (profiles, now)
-        return profiles
     }
 }

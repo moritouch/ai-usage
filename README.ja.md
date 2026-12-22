@@ -54,7 +54,7 @@ Grok BotとCursorは使用量をMac内に残さないため、共通のアカウ
 
 Claude Codeは、Claude CodeがmacOS Keychainへ保存した既存の認証情報を使って使用率を取得します。Keychainの読み書きはClaude Codeと同じく`/usr/bin/security`を通します。access tokenの期限が近い場合は、ターミナル版Claude Codeの有無にかかわらず、Claude Codeと同じOAuth token endpointとrefresh lockで安全に更新し、refresh tokenが回転した場合だけ同じKeychain項目へ書き戻します。AI Usage用のAPIキーを別途作成する必要はありません。
 
-`CLAUDE_CONFIG_DIR`で複数のアカウントを使い分けている場合は、ホーム直下の`.claude`で始まるフォルダ（例：`~/.claude-work`）のうち、ターミナル版Claude Codeでログイン済みのものを自動で見つけ、「Claude Code · work」のように別のカードで表示します。Keychain項目（`Claude Code-credentials-<ハッシュ>`）、ログイン記録、更新時のロックはフォルダごとに分けて扱い、混ぜません。追加するには、ターミナルで`CLAUDE_CONFIG_DIR=~/.claude-work claude`を実行して一度ログインします。カードの名前は、設定のエージェント一覧で名前をダブルクリックすると変更できます。デスクトップ版アプリだけが使うフォルダには認証情報が保存されないため、表示されません。
+`CLAUDE_CONFIG_DIR`で複数のアカウントを使い分けている場合は、ホーム直下の`.claude`で始まるフォルダ（例：`~/.claude-work`）のうち、ターミナル版Claude Codeでログイン済みのものを自動で見つけ、「Claude Code · work」のようにアカウントごとに1枚のカードで表示します。同じアカウント・同じ組織でログインしたフォルダが複数あっても、カードは1枚にまとめます。Keychain項目（`Claude Code-credentials-<ハッシュ>`）、ログイン記録、更新時のロックはフォルダごとに分けて扱い、混ぜません。追加するには、ターミナルで`CLAUDE_CONFIG_DIR=~/.claude-work claude`を実行して一度ログインします。カードの名前は、設定のエージェント一覧で名前をダブルクリックすると変更できます。デスクトップ版アプリだけが使うフォルダにはClaudeのログイン情報が保存されないため、コネクタの認証が保存されていても表示されません。
 
 > [!IMPORTANT]
 > Claude CodeのOAuth usage APIは、公開された安定契約を確認できない実験的な依存先です。Claude Code側の変更により、予告なく取得できなくなる可能性があります。

@@ -8,21 +8,40 @@ import Foundation
 ///  2. statusLine フックが書いた claude.json。ターミナル版でしか発火しないが、
 ///     通信も Keychain も使わない予備経路。
 ///
-/// `CLAUDE_CONFIG_DIR` で分けたアカウントは、それぞれ別のカードにする。
+/// `CLAUDE_CONFIG_DIR` で分けたログインは、アカウントごとに1枚のカードにまとめる。
 /// 予備経路（statusLine、claude.ai のsession key）は既定のアカウントのものなので、
 /// 追加のアカウントでは使わない。
 enum ClaudeCollector {
     /// 既定のアカウントと、見つかった追加のアカウント。既定のカードは常に先頭に置く。
     static func collectAll(force: Bool = false) async -> [AgentUsage] {
-        var agents = [await collect(profile: .standard, force: force)]
-        for profile in await ClaudeProfileDetector.shared.additionalProfiles(force: force) {
-            agents.append(await collect(profile: profile, force: force))
+        var agents: [AgentUsage] = []
+        for card in await ClaudeAccountDetector.shared.cards(force: force) {
+            agents.append(await collect(card) { login in
+                // 許可を断られた項目を続けて読むと、同じダイアログがもう一度出る。
+                guard !login.isAccessDenied else { return .unavailable(.credentialUnavailable) }
+                return await ClaudeUsageAPI.instance(for: login.profile).fetch(force: force)
+            })
         }
         return agents
     }
 
-    static func collect(profile: ClaudeProfile = .standard, force: Bool = false) async -> AgentUsage {
-        agent(for: profile, response: await ClaudeUsageAPI.instance(for: profile).fetch(force: force))
+    /// 先頭のログインが切れていても、同じアカウントの別のログインが生きていればそちらで読む。
+    /// 通信や混雑による失敗では、同じアカウントへ重ねて問い合わせない。
+    static func collect(
+        _ card: ClaudeCard,
+        fetch: (ClaudeLogin) async -> ClaudeUsageAPI.FetchResponse
+    ) async -> AgentUsage {
+        var first: AgentUsage?
+        for login in card.logins {
+            let response = await fetch(login)
+            var agent = agent(for: login.profile, response: response)
+            agent.id = card.agentID
+            agent.name = card.name
+            // 2つ目以降は、値が取れたときだけ採る。取れなければ先頭の案内を残す。
+            if !response.needsSignIn, first == nil || !agent.windows.isEmpty { return agent }
+            first = first ?? agent
+        }
+        return first ?? agent(for: .standard, response: .unavailable(.credentialUnavailable))
     }
 
     static func agent(for profile: ClaudeProfile, response: ClaudeUsageAPI.FetchResponse) -> AgentUsage {

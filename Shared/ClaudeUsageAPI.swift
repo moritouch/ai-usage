@@ -8,7 +8,7 @@ import Foundation
 actor ClaudeUsageAPI {
     static let shared = ClaudeUsageAPI(profile: .standard)
 
-    /// アカウントごとの窓口。間隔制御とキャッシュをアカウント間で混ぜない。
+    /// ログイン（設定フォルダ）ごとの窓口。間隔制御とキャッシュを混ぜない。
     static func instance(for profile: ClaudeProfile) -> ClaudeUsageAPI {
         profile.isStandard ? shared : registry.instance(for: profile)
     }
@@ -19,9 +19,9 @@ actor ClaudeUsageAPI {
 
         func instance(for profile: ClaudeProfile) -> ClaudeUsageAPI {
             lock.withLock {
-                if let existing = instances[profile.agentID] { return existing }
+                if let existing = instances[profile.keychainService] { return existing }
                 let created = ClaudeUsageAPI(profile: profile)
-                instances[profile.agentID] = created
+                instances[profile.keychainService] = created
                 return created
             }
         }
@@ -99,11 +99,29 @@ actor ClaudeUsageAPI {
         case unauthorized
         case rateLimited
         case networkOrServer
+
+        /// ログインし直すまで直らない失敗か。通信や混雑による失敗は含めない。
+        var isSignInProblem: Bool {
+            switch self {
+            case .credentialUnavailable, .credentialExpired, .terminalSignInRequired,
+                 .sessionKeyRejected, .unauthorized:
+                return true
+            case .rateLimited, .networkOrServer:
+                return false
+            }
+        }
     }
 
     enum FetchResponse: Sendable {
         case result(FetchResult)
         case unavailable(FailureReason)
+
+        var needsSignIn: Bool {
+            switch self {
+            case let .result(result): return result.failureReason?.isSignInProblem ?? false
+            case let .unavailable(reason): return reason.isSignInProblem
+            }
+        }
     }
 
     private static func parseISO8601(_ text: String) -> Date? {
