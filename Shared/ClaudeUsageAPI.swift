@@ -8,7 +8,7 @@ import Foundation
 actor ClaudeUsageAPI {
     static let shared = ClaudeUsageAPI(profile: .standard)
 
-    /// アカウントごとの窓口。間隔制御とキャッシュをアカウント間で混ぜない。
+    /// ログイン（設定フォルダ）ごとの窓口。間隔制御とキャッシュを混ぜない。
     static func instance(for profile: ClaudeProfile) -> ClaudeUsageAPI {
         profile.isStandard ? shared : registry.instance(for: profile)
     }
@@ -19,9 +19,9 @@ actor ClaudeUsageAPI {
 
         func instance(for profile: ClaudeProfile) -> ClaudeUsageAPI {
             lock.withLock {
-                if let existing = instances[profile.agentID] { return existing }
+                if let existing = instances[profile.keychainService] { return existing }
                 let created = ClaudeUsageAPI(profile: profile)
-                instances[profile.agentID] = created
+                instances[profile.keychainService] = created
                 return created
             }
         }
@@ -30,9 +30,11 @@ actor ClaudeUsageAPI {
     private static let registry = Registry()
 
     let profile: ClaudeProfile
+    private let dependencies: Dependencies
 
-    init(profile: ClaudeProfile) {
+    init(profile: ClaudeProfile, dependencies: Dependencies? = nil) {
         self.profile = profile
+        self.dependencies = dependencies ?? .live(for: profile)
     }
 
     struct Window: Decodable, Sendable {
@@ -99,11 +101,29 @@ actor ClaudeUsageAPI {
         case unauthorized
         case rateLimited
         case networkOrServer
+
+        /// ログインし直すまで直らない失敗か。通信や混雑による失敗は含めない。
+        var isSignInProblem: Bool {
+            switch self {
+            case .credentialUnavailable, .credentialExpired, .terminalSignInRequired,
+                 .sessionKeyRejected, .unauthorized:
+                return true
+            case .rateLimited, .networkOrServer:
+                return false
+            }
+        }
     }
 
     enum FetchResponse: Sendable {
         case result(FetchResult)
         case unavailable(FailureReason)
+
+        var needsSignIn: Bool {
+            switch self {
+            case let .result(result): return result.failureReason?.isSignInProblem ?? false
+            case let .unavailable(reason): return reason.isSignInProblem
+            }
+        }
     }
 
     private static func parseISO8601(_ text: String) -> Date? {
@@ -148,10 +168,12 @@ actor ClaudeUsageAPI {
     private var consecutiveFailures = 0
     private var lastFailure: FailureReason?
     private var inFlight: (id: UUID, task: Task<AttemptOutcome, Never>)?
+    private var accountKey: String?
 
     /// 直近の取得結果。通信できなければキャッシュ、無ければ失敗理由を返す。
-    func fetch(force: Bool = false) async -> FetchResponse {
+    func fetch(force: Bool = false, accountKey: String? = nil) async -> FetchResponse {
         let now = Date()
+        adopt(accountKey)
 
         // Actor は await 中に再入されるため、進行中の通信を明示的に共有する。
         if let inFlight {
@@ -173,12 +195,28 @@ actor ClaudeUsageAPI {
         }
 
         let id = UUID()
-        let deps = Dependencies.live(for: profile)
+        let deps = dependencies
         let task = Task {
             await Self.prepareCredentialAndPerform(using: deps)
         }
         inFlight = (id, task)
         return await completeAttempt(id: id, task: task)
+    }
+
+    /// 同じフォルダに別のアカウントでログインし直したら、前に取った値を捨てる。
+    /// 残すと、前のアカウントの使用率が新しいアカウントのカードに出る。
+    private func adopt(_ key: String?) {
+        guard accountKey != key else { return }
+        cached = nil
+        // 進行中の通信は止めずに、結果だけを捨てる。更新したtokenの書き戻しを途中で切らないため。
+        inFlight = nil
+        // 誰のものか分からないときは同じアカウントかもしれないので、待ち時間は守る。
+        if accountKey != nil, key != nil {
+            nextAttemptAt = nil
+            consecutiveFailures = 0
+            lastFailure = nil
+        }
+        accountKey = key
     }
 
     private func completeAttempt(id: UUID, task: Task<AttemptOutcome, Never>) async -> FetchResponse {

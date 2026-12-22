@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Security
 
@@ -296,18 +297,74 @@ enum ClaudeKeychain {
     /// 既定のアカウントの項目名。`CLAUDE_CONFIG_DIR` で分けたアカウントは `ClaudeProfile` が持つ。
     static let service = ClaudeProfile.baseService
 
-    /// 項目があるかだけを確かめる。値は読まない。
-    /// 「項目が無い」と答えたときだけ `absent` にし、それ以外の失敗は `unknown` にする。
-    static func itemPresence(service: String) -> ClaudeProfile.ItemPresence {
-        switch KeychainTool.exists(service: service, account: NSUserName()) {
-        case errSecSuccess: return .present
-        case errSecItemNotFound: return .absent
-        default: return .unknown
+    /// フォルダにClaudeのログイン情報があるか、あれば誰のものか。
+    /// 「無い」と分かったときだけ `signedOut` にし、確かめられない失敗と分ける。
+    static func loginState(profile: ClaudeProfile) -> ClaudeLogin.State {
+        let (status, item) = readRawItem(profile)
+        switch status {
+        case errSecSuccess:
+            guard let item else { return .unknown }
+            return loginState(
+                payload: item.data,
+                recordedAccount: ClaudeWebUsageAPI.recordedAccount(at: profile.accountFile)
+            )
+        case errSecItemNotFound:
+            return .signedOut
+        case errSecAuthFailed, errSecInteractionNotAllowed, errSecUserCanceled:
+            return .accessDenied
+        default:
+            return .unknown
         }
     }
 
+    /// `loginState(profile:)` の純粋部分。
+    static func loginState(
+        payload: Data, recordedAccount: [String: Any]?
+    ) -> ClaudeLogin.State {
+        switch payloadShape(payload) {
+        case .notLinked: return .signedOut
+        case .malformed: return .unknown
+        case .usable: break
+        }
+        guard let root = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+              let oauth = root["claudeAiOauth"] as? [String: Any],
+              let token = oauth["accessToken"] as? String, !token.isEmpty
+        else { return .signedOut }
+
+        // 資格情報自身が持つIDを優先する。古い版が書いた項目には無いので、
+        // 同じ契約のものと分かる場合だけ、同じフォルダのログイン記録で補う。
+        if let key = accountKey(oauth) { return .signedIn(accountKey: key) }
+        guard let recordedAccount,
+              PlanLabel.sameAnthropicPlan(
+                  recordedAccount["organizationType"] as? String,
+                  oauth["subscriptionType"] as? String
+              )
+        else { return .signedIn(accountKey: nil) }
+        return .signedIn(accountKey: accountKey(recordedAccount))
+    }
+
+    /// ログイン記録にあるアカウント。ログインし直したことに気付くために使い、Keychainは読まない。
+    static func recordedAccountKey(profile: ClaudeProfile) -> String? {
+        ClaudeWebUsageAPI.recordedAccount(at: profile.accountFile).flatMap(accountKey)
+    }
+
+    /// アカウントと組織の組。使用枠は組織ごとに別なので、同じ人でも契約が違えば分ける。
+    /// 設定に残す値なので、IDそのものではなくハッシュにする。
+    private static func accountKey(_ fields: [String: Any]) -> String? {
+        guard let account = fields["accountUuid"] as? String,
+              let organization = fields["organizationUuid"] as? String,
+              ClaudeWebUsageAPI.isSafeIdentifier(account),
+              ClaudeWebUsageAPI.isSafeIdentifier(organization)
+        else { return nil }
+        let text = "\(account)|\(organization)".lowercased()
+        return SHA256.hash(data: Data(text.utf8)).prefix(16)
+            .map { String(format: "%02x", $0) }.joined()
+    }
+
     private static func readRawItem(_ profile: ClaudeProfile) -> (OSStatus, KeychainItem?) {
-        let (status, data) = KeychainTool.read(service: profile.keychainService, account: NSUserName())
+        let (status, data) = KeychainDenials.shared.read(service: profile.keychainService) {
+            KeychainTool.read(service: profile.keychainService, account: NSUserName())
+        }
         guard status == errSecSuccess, let data else { return (status, nil) }
         return (status, KeychainItem(data: data))
     }

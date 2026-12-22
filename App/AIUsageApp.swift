@@ -531,7 +531,7 @@ final class UsageModel: ObservableObject {
         in fresh: UsageSnapshot,
         with previous: UsageSnapshot
     ) -> UsageSnapshot {
-        let previousByID = Dictionary(uniqueKeysWithValues: previous.agents.map { ($0.id, $0) })
+        let previousByID = Dictionary(previous.agents.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let agents = fresh.agents.map { agent -> AgentUsage in
             guard agent.status == .unavailable,
                   agent.windows.isEmpty,

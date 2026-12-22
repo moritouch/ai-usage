@@ -30,15 +30,6 @@ enum KeychainTool {
         )
     }
 
-    /// 項目があるかだけを確かめる。`-w` を付けないので値は出力されず、
-    /// 属性の参照だけなら許可ダイアログも出ない。
-    static func existsInvocation(service: String, account: String) -> Invocation {
-        Invocation(
-            arguments: ["find-generic-password", "-a", account, "-s", service],
-            standardInput: nil
-        )
-    }
-
     /// 値は標準入力の対話モードで渡し、他プロセスから見える引数に載せない。
     ///
     /// 1行に収まらない場合だけ引数で渡す（Claude Codeも同じ）。引数が見えるのは
@@ -68,11 +59,6 @@ enum KeychainTool {
         let (status, output) = run(readInvocation(service: service, account: account))
         guard status == errSecSuccess else { return (status, nil) }
         return (status, decodePasswordOutput(output))
-    }
-
-    /// 項目の有無。属性の出力は読まずに捨てる。
-    static func exists(service: String, account: String) -> OSStatus {
-        run(existsInvocation(service: service, account: account)).status
     }
 
     static func write(_ data: Data, service: String, account: String) -> OSStatus {
@@ -162,5 +148,32 @@ enum KeychainTool {
         private var value = false
         func set() { lock.lock(); value = true; lock.unlock() }
         var isSet: Bool { lock.lock(); defer { lock.unlock() }; return value }
+    }
+}
+
+/// 許可を断られた項目を覚えておき、利用者が再確認などの操作をするまで読み直さない。
+///
+/// アカウントの検出と使用率の取得は同じ項目を読む。別々に覚えると、
+/// 片方で断った直後にもう片方が同じダイアログを出す。
+final class KeychainDenials: @unchecked Sendable {
+    static let shared = KeychainDenials()
+
+    private let lock = NSLock()
+    private var denied: [String: OSStatus] = [:]
+
+    func read(
+        service: String, using read: () -> (status: OSStatus, data: Data?)
+    ) -> (status: OSStatus, data: Data?) {
+        if let status = lock.withLock({ denied[service] }) { return (status, nil) }
+        let result = read()
+        if [errSecAuthFailed, errSecInteractionNotAllowed, errSecUserCanceled].contains(result.status) {
+            lock.withLock { denied[service] = result.status }
+        }
+        return result
+    }
+
+    /// 利用者の操作で更新するときだけ呼ぶ。定期更新では呼ばない。
+    func reset() {
+        lock.withLock { denied = [:] }
     }
 }
