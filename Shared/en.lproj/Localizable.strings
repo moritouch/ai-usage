@@ -70,6 +70,7 @@
 "settings.cursorAccount.detail" = "Grok Bot and Cursor keep no usage on this Mac, so AI Usage reads it by signing in to the account they share. One sign-in covers both. Only what it needs goes into a Keychain item AI Usage owns; neither app's own credentials are touched.";
 "settings.cursorAccount.warning" = "Grok Bot's allowance is separate from terminal Grok's. This relies on an API that is not public, so it can stop working when that changes.";
 "settings.cursorAccount.signIn" = "Sign in to your Cursor account";
+"settings.cursorAccount.signInAgain" = "Sign in again";
 "settings.cursorAccount.remove" = "Remove";
 "settings.cursorAccount.saved.format" = "Configured (%@)";
 "note.grokbot.signInRequired" = "Sign in to your Cursor account in Settings to read Grok Bot usage";

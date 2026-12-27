@@ -30,6 +30,34 @@ final class CursorCollectorTests: XCTestCase {
         XCTAssertEqual(agent.status, .unavailable)
     }
 
+    /// ログインが切れると、401ではなく200でログイン画面が返る。使用量の応答と取り違えない。
+    func testSignInPageCountsAsRejectedSession() {
+        let page = Data("<!doctype html><title>Signing in to Cursor</title>".utf8)
+        XCTAssertEqual(
+            CursorAPI.outcome(statusCode: 200, mimeType: "text/html", data: page), .unauthorized
+        )
+        let json = Data("{}".utf8)
+        XCTAssertEqual(
+            CursorAPI.outcome(statusCode: 200, mimeType: "application/json", data: json), .body(json)
+        )
+        XCTAssertEqual(CursorAPI.outcome(statusCode: 200, mimeType: nil, data: json), .body(json))
+    }
+
+    /// 相手側の障害まで、ログインし直すよう案内しない。
+    func testServerErrorsAreNotReportedAsRejectedSession() {
+        let page = Data("<!doctype html>".utf8)
+        for code in [404, 429, 500, 503] {
+            XCTAssertEqual(
+                CursorAPI.outcome(statusCode: code, mimeType: "text/html", data: page), .unavailable
+            )
+        }
+        for code in [401, 403] {
+            XCTAssertEqual(
+                CursorAPI.outcome(statusCode: code, mimeType: nil, data: Data()), .unauthorized
+            )
+        }
+    }
+
     /// ミリ秒を秒として読むと数万年先の日付になる。桁の取り違えを弾く。
     func testEpochMillisecondsAreRejectedWhenOutOfRange() {
         XCTAssertEqual(

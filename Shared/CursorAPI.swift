@@ -5,7 +5,7 @@ import Foundation
 /// 公開されているAPIではない。提供元の変更で壊れる前提で、失敗は素直に
 /// 「取得できない」として扱い、古い値を残さない。
 enum CursorAPI {
-    enum Outcome: Sendable {
+    enum Outcome: Equatable, Sendable {
         case body(Data)
         case unauthorized
         case unavailable
@@ -39,16 +39,24 @@ enum CursorAPI {
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse else { return .unavailable }
-            switch http.statusCode {
-            case 200:
-                guard data.count <= maximumResponseBytes else { return .unavailable }
-                return .body(data)
-            case 401, 403:
-                return .unauthorized
-            default:
-                return .unavailable
-            }
+            return outcome(statusCode: http.statusCode, mimeType: http.mimeType, data: data)
         } catch {
+            return .unavailable
+        }
+    }
+
+    /// ログインが切れていると、401ではなく200でログイン画面のHTMLが返る。
+    /// 成功として読むと「接続できない」と案内してしまい、ログインし直せばよいことが伝わらない。
+    static func outcome(statusCode: Int, mimeType: String?, data: Data) -> Outcome {
+        switch statusCode {
+        case 200 where mimeType?.lowercased() == "text/html":
+            return .unauthorized
+        case 200:
+            guard data.count <= maximumResponseBytes else { return .unavailable }
+            return .body(data)
+        case 401, 403:
+            return .unauthorized
+        default:
             return .unavailable
         }
     }
