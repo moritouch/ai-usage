@@ -119,7 +119,8 @@ private struct SignInWebView: NSViewRepresentable {
 
         @MainActor
         private func finish(with value: String) {
-            guard !delivered, target.save(value) else { return }
+            // 確認を待つ間に閉じられたら保存しない。取りやめたのに、保存済みのログインが置き換わる。
+            guard !delivered, store != nil, target.save(value) else { return }
             delivered = true
             stop()
             onCaptured()

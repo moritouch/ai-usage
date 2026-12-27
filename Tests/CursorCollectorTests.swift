@@ -41,6 +41,12 @@ final class CursorCollectorTests: XCTestCase {
             CursorAPI.outcome(statusCode: 200, mimeType: "application/json", data: json), .body(json)
         )
         XCTAssertEqual(CursorAPI.outcome(statusCode: 200, mimeType: nil, data: json), .body(json))
+        XCTAssertEqual(
+            CursorAPI.outcome(
+                statusCode: 200, mimeType: "application/json", data: Data(count: 256 * 1_024 + 1)
+            ),
+            .unavailable
+        )
     }
 
     /// 相手側の障害まで、ログインし直すよう案内しない。
