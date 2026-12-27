@@ -26,20 +26,31 @@ struct WebSignInView: View {
     let onCaptured: () -> Void
     let onCancel: () -> Void
 
+    /// 取りやめたことをすぐに伝える。閉じてもしばらくWebViewは片付かず、確認が続いている。
+    @MainActor
+    fileprivate final class Cancellation {
+        var isCancelled = false
+    }
+
+    @State private var cancellation = Cancellation()
+
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 Text(L10n.text(titleKey, language: language))
                     .font(.headline)
                 Spacer()
-                Button(L10n.text("signIn.cancel", language: language), action: onCancel)
-                    .controlSize(.small)
+                Button(L10n.text("signIn.cancel", language: language)) {
+                    cancellation.isCancelled = true
+                    onCancel()
+                }
+                .controlSize(.small)
             }
             .padding(12)
 
             Divider()
 
-            SignInWebView(target: target, onCaptured: onCaptured)
+            SignInWebView(target: target, cancellation: cancellation, onCaptured: onCaptured)
 
             Divider()
 
@@ -56,10 +67,11 @@ struct WebSignInView: View {
 
 private struct SignInWebView: NSViewRepresentable {
     let target: WebSignInView.Target
+    let cancellation: WebSignInView.Cancellation
     let onCaptured: () -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(target: target, onCaptured: onCaptured)
+        Coordinator(target: target, cancellation: cancellation, onCaptured: onCaptured)
     }
 
     func makeNSView(context: Context) -> WKWebView {
@@ -83,14 +95,20 @@ private struct SignInWebView: NSViewRepresentable {
 
     final class Coordinator: NSObject, WKHTTPCookieStoreObserver {
         private let target: WebSignInView.Target
+        private let cancellation: WebSignInView.Cancellation
         private let onCaptured: () -> Void
         private var store: WKHTTPCookieStore?
         private var poll: Timer?
         private var delivered = false
         private var checking = false
 
-        init(target: WebSignInView.Target, onCaptured: @escaping () -> Void) {
+        init(
+            target: WebSignInView.Target,
+            cancellation: WebSignInView.Cancellation,
+            onCaptured: @escaping () -> Void
+        ) {
             self.target = target
+            self.cancellation = cancellation
             self.onCaptured = onCaptured
         }
 
@@ -120,7 +138,8 @@ private struct SignInWebView: NSViewRepresentable {
         @MainActor
         private func finish(with value: String) {
             // 確認を待つ間に閉じられたら保存しない。取りやめたのに、保存済みのログインが置き換わる。
-            guard !delivered, store != nil, target.save(value) else { return }
+            guard !delivered, !cancellation.isCancelled, store != nil, target.save(value)
+            else { return }
             delivered = true
             stop()
             onCaptured()
@@ -128,7 +147,7 @@ private struct SignInWebView: NSViewRepresentable {
 
         @MainActor
         private func check() {
-            guard !delivered, !checking, let store else { return }
+            guard !delivered, !cancellation.isCancelled, !checking, let store else { return }
             let domain = target.cookieDomain
             store.getAllCookies { [weak self] cookies in
                 guard let self, !self.delivered else { return }
