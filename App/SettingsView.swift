@@ -145,6 +145,11 @@ struct SettingsView: View {
                             )
                             .font(.caption)
                             Spacer()
+                            // ログインはいずれ切れる。先に削除しなくても、ここから入れ直せるようにする。
+                            Button(L10n.text("settings.cursorAccount.signInAgain", language: language)) {
+                                isSigningInCursor = true
+                            }
+                            .controlSize(.small)
                             Button(L10n.text("settings.cursorAccount.remove", language: language)) {
                                 model.removeCursorSession()
                             }
